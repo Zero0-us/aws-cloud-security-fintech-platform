@@ -4,6 +4,18 @@ variable "aws_profile" {
   default     = "fintech-soc"
 }
 
+variable "organization_management_profile" {
+  description = "AWS CLI profile for the AWS Organizations management account. Required when enable_aws_organizations_security_admin is true and the SOC profile is not the management account."
+  type        = string
+  default     = ""
+}
+
+variable "soc_account_id" {
+  description = "SOC account ID to register as GuardDuty and Security Hub delegated admin. Leave empty to use the current provider account."
+  type        = string
+  default     = ""
+}
+
 variable "aws_region" {
   description = "AWS Region"
   type        = string
@@ -64,24 +76,6 @@ variable "peering_subnet_2c_cidr" {
   default     = "10.10.101.0/24"
 }
 
-variable "kms_key_name" {
-  description = "KMS key name for S3 encryption"
-  type        = string
-  default     = "fin-s3-cmk"
-}
-
-variable "kms_key_alias" {
-  description = "KMS key alias for S3 encryption"
-  type        = string
-  default     = "alias/fin-s3-cmk"
-}
-
-variable "kms_deletion_window" {
-  description = "KMS key deletion window in days"
-  type        = number
-  default     = 7
-}
-
 variable "soc_audit_log_bucket_name" {
   description = "SOC audit log archive bucket name"
   type        = string
@@ -104,6 +98,23 @@ variable "soc_athena_results_bucket_name" {
   description = "SOC Athena query results bucket name"
   type        = string
   default     = "fin-athena-result-s3"
+}
+
+variable "waf_log_bucket_name" {
+  description = "Dedicated S3 bucket name for direct AWS WAF log delivery. AWS WAF requires the bucket name to start with aws-waf-logs-."
+  type        = string
+  default     = "aws-waf-logs-fin-prod-soc"
+
+  validation {
+    condition     = startswith(var.waf_log_bucket_name, "aws-waf-logs-")
+    error_message = "AWS WAF log bucket names must start with aws-waf-logs-."
+  }
+}
+
+variable "waf_log_source_regions" {
+  description = "Regions allowed in AWS WAF direct S3 log delivery SourceArn conditions."
+  type        = list(string)
+  default     = ["ap-northeast-2", "us-east-1"]
 }
 
 # ============================================================================
@@ -220,6 +231,7 @@ variable "cloudwatch_export_log_group_prefixes" {
   description = "CloudWatch Log Group name prefixes exported by the central SOC Lambda"
   type        = list(string)
   default = [
+    "aws-waf-logs-",
     "/aws/cloudtrail/",
     "/aws/config/",
     "/aws/vpc/flowlogs/",
@@ -248,4 +260,199 @@ variable "iam_users" {
     tags   = map(string)
   }))
   default = {}
+}
+
+# ============================================================================
+# Splunk SIEM Variables
+# ============================================================================
+
+variable "enable_splunk_siem" {
+  description = "Whether to create the SOC Splunk SIEM EC2 host and CloudWatch Logs forwarder."
+  type        = bool
+  default     = true
+}
+
+variable "splunk_image" {
+  description = "Splunk Enterprise Docker image used by the SOC SIEM host."
+  type        = string
+  default     = "splunk/splunk:latest"
+}
+
+variable "splunk_admin_password" {
+  description = "Initial Splunk admin password. Change this before production use."
+  type        = string
+  default     = "ChangeMe123!"
+  sensitive   = true
+}
+
+variable "splunk_hec_token" {
+  description = "Splunk HTTP Event Collector token used by the CloudWatch Logs forwarder Lambda."
+  type        = string
+  default     = "11111111-2222-3333-4444-555555555555"
+  sensitive   = true
+}
+
+variable "splunk_index" {
+  description = "Splunk index used for CloudWatch Logs forwarded through HEC."
+  type        = string
+  default     = "main"
+}
+
+variable "siem_public_egress_subnet_cidr" {
+  description = "CIDR block for the public egress subnet that hosts the NAT Gateway for the private Splunk SIEM subnet."
+  type        = string
+  default     = "10.10.10.0/24"
+}
+
+variable "siem_private_subnet_cidr" {
+  description = "CIDR block for the private subnet that hosts Splunk and the Splunk forwarder Lambda ENIs."
+  type        = string
+  default     = "10.10.11.0/24"
+}
+
+variable "siem_instance_type" {
+  description = "EC2 instance type for the Splunk single-node deployment."
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "siem_root_volume_size" {
+  description = "Root EBS volume size in GiB for Splunk data and Docker volumes."
+  type        = number
+  default     = 100
+}
+
+variable "siem_key_name" {
+  description = "Deprecated. SSH is disabled for SIEM hosts; use SSM Session Manager instead."
+  type        = string
+  default     = ""
+}
+
+variable "siem_dashboard_allowed_cidr_blocks" {
+  description = "Private, VPN, or peered CIDR blocks allowed to access Splunk Web on TCP/8000."
+  type        = list(string)
+  default     = ["10.0.0.0/8"]
+}
+
+variable "siem_cloudwatch_log_groups" {
+  description = "Existing centralized SOC CloudWatch Log Group names to forward into Splunk. These must be exact log group names, not prefixes."
+  type        = list(string)
+  default     = []
+}
+
+variable "enable_splunk_s3_log_forwarding" {
+  description = "Whether to forward S3-only log objects from SOC log buckets into Splunk through an S3 ObjectCreated Lambda."
+  type        = bool
+  default     = true
+}
+
+variable "splunk_s3_forwarder_max_events_per_object" {
+  description = "Maximum number of Splunk events emitted from one S3 object to avoid runaway ingestion."
+  type        = number
+  default     = 5000
+}
+
+variable "splunk_license_group" {
+  description = "Splunk license group to activate. Free gives the 500MB/day self-managed license mode."
+  type        = string
+  default     = "Free"
+}
+
+variable "splunk_tls_certificate_pem" {
+  description = "PKI-issued PEM certificate for Splunk Web and HEC. Leave empty to keep Splunk's generated certificate."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "splunk_tls_private_key_pem" {
+  description = "Private key for splunk_tls_certificate_pem."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "splunk_tls_ca_pem" {
+  description = "Optional CA chain for the PKI-issued Splunk certificate."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "splunk_snapshot_time_utc" {
+  description = "UTC time for daily Splunk EBS snapshots in HH:MM format."
+  type        = string
+  default     = "18:00"
+}
+
+variable "splunk_snapshot_retention_count" {
+  description = "Number of daily Splunk EBS snapshots retained by DLM."
+  type        = number
+  default     = 7
+}
+
+variable "enable_guardduty" {
+  description = "Whether to enable GuardDuty in the SOC account."
+  type        = bool
+  default     = true
+}
+
+variable "enable_aws_organizations_security_admin" {
+  description = "Whether to use AWS Organizations delegated admin for GuardDuty and Security Hub instead of manual member invitations."
+  type        = bool
+  default     = true
+}
+
+variable "guardduty_finding_publishing_frequency" {
+  description = "GuardDuty finding publishing frequency."
+  type        = string
+  default     = "FIFTEEN_MINUTES"
+}
+
+variable "guardduty_disable_email_notification" {
+  description = "Whether GuardDuty member invitation emails should be suppressed."
+  type        = bool
+  default     = false
+}
+
+variable "prod_security_email" {
+  description = "Security contact email for the prod GuardDuty member account invitation."
+  type        = string
+  default     = ""
+}
+
+variable "dev_security_email" {
+  description = "Security contact email for the dev GuardDuty member account invitation."
+  type        = string
+  default     = ""
+}
+
+variable "stage_security_email" {
+  description = "Security contact email for the stg GuardDuty member account invitation."
+  type        = string
+  default     = ""
+}
+
+variable "enable_security_hub" {
+  description = "Whether to enable Security Hub in the SOC account and forward imported findings to Splunk."
+  type        = bool
+  default     = true
+}
+
+variable "securityhub_finding_aggregator_linking_mode" {
+  description = "Security Hub finding aggregator linking mode for cross-region finding aggregation."
+  type        = string
+  default     = "ALL_REGIONS"
+}
+
+variable "securityhub_auto_enable_standards" {
+  description = "Security Hub standards behavior for organization member accounts."
+  type        = string
+  default     = "DEFAULT"
+}
+
+variable "guardduty_auto_enable_organization_members" {
+  description = "GuardDuty organization auto-enable behavior for organization members."
+  type        = string
+  default     = "ALL"
 }

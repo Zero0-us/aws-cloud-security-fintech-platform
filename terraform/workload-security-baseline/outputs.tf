@@ -1,0 +1,34 @@
+output "account_id" {
+  description = "Workload account ID."
+  value       = data.aws_caller_identity.current.account_id
+}
+
+output "guardduty_detector_id" {
+  description = "GuardDuty detector ID in this workload account."
+  value       = var.enable_guardduty ? aws_guardduty_detector.this[0].id : null
+}
+
+output "securityhub_enabled" {
+  description = "Whether Security Hub is enabled by this baseline."
+  value       = var.enable_security_hub
+}
+
+output "cloudtrail_name" {
+  description = "Workload CloudTrail name."
+  value       = var.enable_cloudtrail ? aws_cloudtrail.this[0].name : null
+}
+
+output "cloudtrail_log_group_name" {
+  description = "Local CloudWatch Log Group receiving CloudTrail events."
+  value       = var.enable_cloudtrail ? aws_cloudwatch_log_group.cloudtrail[0].name : null
+}
+
+output "vpc_flow_log_group_name" {
+  description = "Local CloudWatch Log Group receiving VPC Flow Logs."
+  value       = var.enable_vpc_flow_logs && length(var.vpc_ids) > 0 ? aws_cloudwatch_log_group.vpc_flow_logs[0].name : null
+}
+
+output "central_log_bucket_name" {
+  description = "SOC central S3 bucket used by this workload baseline."
+  value       = var.central_log_bucket_name
+}

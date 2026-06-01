@@ -26,3 +26,18 @@ provider "aws" {
     }
   }
 }
+
+provider "aws" {
+  alias   = "management"
+  region  = var.aws_region
+  profile = var.organization_management_profile != "" ? var.organization_management_profile : var.aws_profile
+
+  default_tags {
+    tags = {
+      Project     = var.project_name
+      Environment = var.environment
+      ManagedBy   = "terraform"
+      Owner       = var.owner
+    }
+  }
+}

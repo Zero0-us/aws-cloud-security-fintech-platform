@@ -1,0 +1,27 @@
+aws_profile = "prod"
+aws_region  = "ap-northeast-2"
+
+project_name = "fintech-security-platform"
+environment  = "prod"
+owner        = "security-team"
+
+soc_account_id          = "882611631892"
+central_log_bucket_name = "fin-prod-log-s3"
+central_log_bucket_prefix = "AWSLogs"
+
+enable_guardduty             = true
+enable_security_hub          = true
+enable_security_hub_standards = true
+enable_aws_config            = true
+enable_cloudtrail            = true
+enable_vpc_flow_logs         = true
+
+vpc_ids = [
+  "vpc-xxxxxxxxxxxxxxxxx"
+]
+
+cloudwatch_log_retention_days = 30
+vpc_flow_logs_traffic_type    = "ALL"
+
+cloudtrail_log_group_name = "/aws/cloudtrail/prod"
+vpc_flow_log_group_name   = "/aws/vpc/flowlogs/prod"

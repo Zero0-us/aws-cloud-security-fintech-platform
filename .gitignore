@@ -3,15 +3,13 @@
 *.tfstate
 *.tfstate.backup
 *.tfplan
+tfplan
 .terraform.lock.hcl
 
 # 민감 정보
 *.pem
 *.key
 .env
-=======
-# Terraform local directory
-.terraform/
 
 # Local values and secrets
 *.tfvars
@@ -26,4 +24,3 @@ crash.log
 
 # OS specific files
 .DS_Store
-
