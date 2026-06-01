@@ -1,0 +1,106 @@
+#!/bin/bash
+set -euo pipefail
+
+dnf update -y
+dnf install -y docker
+systemctl enable --now docker
+
+mkdir -p /opt/splunk-siem
+mkdir -p /opt/splunk-siem/pki
+
+cat >/opt/splunk-siem/pki/server.pem <<'CERT'
+${splunk_tls_certificate}
+CERT
+
+cat >/opt/splunk-siem/pki/server.key <<'KEY'
+${splunk_tls_private_key}
+KEY
+
+cat >/opt/splunk-siem/pki/ca.pem <<'CA'
+${splunk_tls_ca}
+CA
+
+cat >/opt/splunk-siem/docker-compose.yml <<'COMPOSE'
+services:
+  splunk:
+    image: ${splunk_image}
+    container_name: splunk
+    hostname: splunk-siem
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+      - "8088:8088"
+      - "8089:8089"
+    environment:
+      SPLUNK_START_ARGS: "--accept-license"
+      SPLUNK_PASSWORD: "${splunk_password}"
+    volumes:
+      - splunk-var:/opt/splunk/var
+      - splunk-etc:/opt/splunk/etc
+      - /opt/splunk-siem/pki:/opt/splunk-pki:ro
+volumes:
+  splunk-var:
+  splunk-etc:
+COMPOSE
+
+cat >/etc/systemd/system/splunk-siem.service <<'SERVICE'
+[Unit]
+Description=Splunk SIEM Docker Compose
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/splunk-siem
+ExecStart=/usr/bin/docker compose up -d
+ExecStop=/usr/bin/docker compose down
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
+SERVICE
+
+systemctl daemon-reload
+systemctl enable --now splunk-siem
+
+for i in $(seq 1 90); do
+  if docker exec splunk /opt/splunk/bin/splunk status --accept-license >/tmp/splunk-status.log 2>&1; then
+    break
+  fi
+  sleep 10
+done
+
+docker exec splunk /opt/splunk/bin/splunk http-event-collector enable \
+  -uri https://localhost:8089 \
+  -auth "admin:${splunk_password}" || true
+
+docker exec splunk /opt/splunk/bin/splunk http-event-collector create cloudwatch-logs \
+  -uri https://localhost:8089 \
+  -description "AWS CloudWatch Logs from SOC Terraform" \
+  -index main \
+  -sourcetype aws:json \
+  -token "${splunk_hec_token}" \
+  -auth "admin:${splunk_password}" || true
+
+docker exec splunk /opt/splunk/bin/splunk edit licenser-groups "${splunk_license_group}" \
+  -is_active 1 \
+  -auth "admin:${splunk_password}" || true
+
+if [ -s /opt/splunk-siem/pki/server.pem ] && [ -s /opt/splunk-siem/pki/server.key ]; then
+  docker exec splunk mkdir -p /opt/splunk/etc/auth/pki
+  docker exec splunk cp /opt/splunk-pki/server.pem /opt/splunk/etc/auth/pki/server.pem
+  docker exec splunk cp /opt/splunk-pki/server.key /opt/splunk/etc/auth/pki/server.key
+
+  if [ -s /opt/splunk-siem/pki/ca.pem ]; then
+    docker exec splunk cp /opt/splunk-pki/ca.pem /opt/splunk/etc/auth/pki/ca.pem
+  fi
+
+  docker exec splunk /opt/splunk/bin/splunk set web-ssl \
+    -enable 1 \
+    -privKeyPath /opt/splunk/etc/auth/pki/server.key \
+    -serverCert /opt/splunk/etc/auth/pki/server.pem \
+    -auth "admin:${splunk_password}" || true
+fi
+
+docker restart splunk

@@ -37,7 +37,7 @@ resource "aws_subnet" "peering_subnet_2c" {
 }
 
 # ============================================================================
-# KMS
+# Account Identity and Locals
 # ============================================================================
 
 data "aws_caller_identity" "current" {}
@@ -80,6 +80,13 @@ locals {
     "arn:aws:logs:${var.aws_region}:${account_id}:log-group:*"
   ]
 
+  waf_log_delivery_source_arns = flatten([
+    for region in var.waf_log_source_regions : [
+      for account_id in local.log_source_account_ids :
+      "arn:aws:logs:${region}:${account_id}:*"
+    ]
+  ])
+
   peering_routes = {
     for route in [
       {
@@ -101,10 +108,11 @@ locals {
     version = "2026-05-06"
     purpose = "CloudWatch Logs based central SOC log archive intake contract"
     central_buckets = {
-      prod   = var.soc_audit_log_bucket_name
-      stage  = var.stage_log_bucket_name
-      dev    = var.dev_log_bucket_name
-      athena = var.soc_athena_results_bucket_name
+      prod       = var.soc_audit_log_bucket_name
+      stage      = var.stage_log_bucket_name
+      dev        = var.dev_log_bucket_name
+      athena     = var.soc_athena_results_bucket_name
+      waf_direct = var.waf_log_bucket_name
     }
     accepted_sources = [
       {
@@ -138,9 +146,14 @@ locals {
         status  = "central_bucket_policy_ready_configure_in_workload_accounts"
       },
       {
-        service = "waf-logs"
+        service = "waf-logs-cloudwatch-export"
         prefix  = "waf/AWSLogs/<account-id>/WAFLogs/"
         status  = "central_bucket_policy_ready_configure_in_workload_accounts"
+      },
+      {
+        service = "waf-logs-direct-s3"
+        prefix  = "AWSLogs/<account-id>/WAFLogs/<region>/<web-acl-name>/"
+        status  = "dedicated_waf_bucket_ready_configure_waf_logging_in_workload_accounts"
       },
       {
         service = "eks-audit-logs"
@@ -212,76 +225,6 @@ locals {
   }
 }
 
-resource "aws_kms_key" "s3_cmk" {
-  description             = "KMS key for S3 log bucket encryption"
-  deletion_window_in_days = var.kms_deletion_window
-  enable_key_rotation     = true
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid    = "EnableIamRootPermissions"
-        Effect = "Allow"
-        Principal = {
-          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
-        }
-        Action   = "kms:*"
-        Resource = "*"
-      },
-      {
-        Sid    = "AllowCloudTrailToEncryptLogs"
-        Effect = "Allow"
-        Principal = {
-          Service = "cloudtrail.amazonaws.com"
-        }
-        Action = [
-          "kms:DescribeKey",
-          "kms:GenerateDataKey*"
-        ]
-        Resource = "*"
-        Condition = {
-          StringEquals = {
-            "aws:SourceAccount" = local.log_source_account_ids
-          }
-        }
-      },
-      {
-        Sid    = "AllowConfigAndLogDeliveryToUseKey"
-        Effect = "Allow"
-        Principal = {
-          Service = [
-            "config.amazonaws.com",
-            "delivery.logs.amazonaws.com",
-            "logs.${var.aws_region}.amazonaws.com"
-          ]
-        }
-        Action = [
-          "kms:Decrypt",
-          "kms:DescribeKey",
-          "kms:Encrypt",
-          "kms:GenerateDataKey*",
-          "kms:ReEncrypt*"
-        ]
-        Resource = "*"
-        Condition = {
-          StringEquals = {
-            "aws:SourceAccount" = local.log_source_account_ids
-          }
-        }
-      }
-    ]
-  })
-
-  tags = {
-    Name = var.kms_key_name
-  }
-}
-
-resource "aws_kms_alias" "s3_cmk_alias" {
-  name          = var.kms_key_alias
-  target_key_id = aws_kms_key.s3_cmk.key_id
-}
-
 # ============================================================================
 # S3 Buckets
 # ============================================================================
@@ -326,6 +269,16 @@ resource "aws_s3_bucket" "soc_athena_results_bucket" {
   }
 }
 
+resource "aws_s3_bucket" "waf_log_bucket" {
+  bucket        = var.waf_log_bucket_name
+  force_destroy = true
+
+  tags = {
+    Name      = var.waf_log_bucket_name
+    DataClass = "waf-log"
+  }
+}
+
 # ============================================================================
 # S3 Public Access Block
 # ============================================================================
@@ -359,6 +312,15 @@ resource "aws_s3_bucket_public_access_block" "dev_log_bucket_pab" {
 
 resource "aws_s3_bucket_public_access_block" "soc_athena_results_bucket_pab" {
   bucket = aws_s3_bucket.soc_athena_results_bucket.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_public_access_block" "waf_log_bucket_pab" {
+  bucket = aws_s3_bucket.waf_log_bucket.id
 
   block_public_acls       = true
   block_public_policy     = true
@@ -402,6 +364,14 @@ resource "aws_s3_bucket_versioning" "soc_athena_results_bucket_versioning" {
   }
 }
 
+resource "aws_s3_bucket_versioning" "waf_log_bucket_versioning" {
+  bucket = aws_s3_bucket.waf_log_bucket.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
 # ============================================================================
 # S3 Encryption
 # ============================================================================
@@ -411,10 +381,8 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "soc_audit_log_buc
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.s3_cmk.arn
+      sse_algorithm = "AES256"
     }
-    bucket_key_enabled = true
   }
 }
 
@@ -423,10 +391,8 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "stage_log_bucket_
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.s3_cmk.arn
+      sse_algorithm = "AES256"
     }
-    bucket_key_enabled = true
   }
 }
 
@@ -435,10 +401,8 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "dev_log_bucket_en
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.s3_cmk.arn
+      sse_algorithm = "AES256"
     }
-    bucket_key_enabled = true
   }
 }
 
@@ -447,10 +411,18 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "soc_athena_result
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.s3_cmk.arn
+      sse_algorithm = "AES256"
     }
-    bucket_key_enabled = true
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "waf_log_bucket_encryption" {
+  bucket = aws_s3_bucket.waf_log_bucket.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
   }
 }
 
@@ -487,6 +459,14 @@ resource "aws_s3_bucket_ownership_controls" "soc_athena_results_bucket_ownership
 
   rule {
     object_ownership = "BucketOwnerEnforced"
+  }
+}
+
+resource "aws_s3_bucket_ownership_controls" "waf_log_bucket_ownership" {
+  bucket = aws_s3_bucket.waf_log_bucket.id
+
+  rule {
+    object_ownership = "BucketOwnerPreferred"
   }
 }
 
@@ -815,6 +795,31 @@ resource "aws_s3_bucket_lifecycle_configuration" "soc_athena_results_bucket_life
   }
 }
 
+resource "aws_s3_bucket_lifecycle_configuration" "waf_log_bucket_lifecycle" {
+  bucket = aws_s3_bucket.waf_log_bucket.id
+
+  rule {
+    id     = "waf-log-retention"
+    status = "Enabled"
+
+    filter {}
+
+    transition {
+      days          = 90
+      storage_class = "STANDARD_IA"
+    }
+
+    transition {
+      days          = 365
+      storage_class = "GLACIER"
+    }
+
+    expiration {
+      days = 1825
+    }
+  }
+}
+
 # ============================================================================
 # Route Table (Peering Subnet) - 다른 VPC로의 라우팅
 # ============================================================================
@@ -904,7 +909,7 @@ resource "aws_iam_role_policy" "vpc_flow_logs_policy" {
 
 resource "aws_flow_log" "vpc_flow_log" {
   iam_role_arn    = aws_iam_role.vpc_flow_logs_role.arn
-  log_destination = "${aws_cloudwatch_log_group.vpc_flow_logs.arn}:*"
+  log_destination = aws_cloudwatch_log_group.vpc_flow_logs.arn
   traffic_type    = var.flow_logs_traffic_type
   vpc_id          = aws_vpc.audit_vpc.id
 
@@ -940,7 +945,6 @@ resource "aws_cloudtrail" "audit_trail" {
   name                          = "fin-audit-cloudtrail"
   s3_bucket_name                = aws_s3_bucket.soc_athena_results_bucket.id
   s3_key_prefix                 = "soc-logs/cloudtrail"
-  kms_key_id                    = aws_kms_key.s3_cmk.arn
   include_global_service_events = true
   is_multi_region_trail         = true
   enable_log_file_validation    = true
@@ -956,7 +960,8 @@ resource "aws_cloudtrail" "audit_trail" {
         "${aws_s3_bucket.soc_audit_log_bucket.arn}/",
         "${aws_s3_bucket.stage_log_bucket.arn}/",
         "${aws_s3_bucket.dev_log_bucket.arn}/",
-        "${aws_s3_bucket.soc_athena_results_bucket.arn}/"
+        "${aws_s3_bucket.soc_athena_results_bucket.arn}/",
+        "${aws_s3_bucket.waf_log_bucket.arn}/"
       ]
     }
 
@@ -1115,19 +1120,22 @@ resource "aws_s3_bucket_policy" "soc_audit_log_bucket_policy" {
         # ALB 액세스 로그 크로스 계정 전송
         # ALB가 다른 계정(prod) S3에 로그 전송 시 서비스 principal이 아닌
         # ap-northeast-2 리전 ELB 서비스 계정 ID(600734575887)로 인증함.
-        Sid    = "ALBCrossAccountLogDelivery"
+        Sid    = "ALBCrossAccountLogDeliveryAclCheck"
         Effect = "Allow"
         Principal = {
           AWS = "arn:aws:iam::600734575887:root"
         }
-        Action = [
-          "s3:PutObject",
-          "s3:GetBucketAcl"
-        ]
-        Resource = [
-          "${aws_s3_bucket.soc_audit_log_bucket.arn}",
-          "${aws_s3_bucket.soc_audit_log_bucket.arn}/alb/AWSLogs/${var.prod_account_id}/*"
-        ]
+        Action   = "s3:GetBucketAcl"
+        Resource = aws_s3_bucket.soc_audit_log_bucket.arn
+      },
+      {
+        Sid    = "ALBCrossAccountLogDeliveryWrite"
+        Effect = "Allow"
+        Principal = {
+          AWS = "arn:aws:iam::600734575887:root"
+        }
+        Action   = "s3:PutObject"
+        Resource = "${aws_s3_bucket.soc_audit_log_bucket.arn}/alb/AWSLogs/${var.prod_account_id}/*"
       },
       {
         Sid    = "CloudWatchLogsExportAclCheck"
@@ -1177,6 +1185,75 @@ resource "aws_s3_bucket_policy" "soc_audit_log_bucket_policy" {
         Resource = [
           aws_s3_bucket.soc_audit_log_bucket.arn,
           "${aws_s3_bucket.soc_audit_log_bucket.arn}/*"
+        ]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport" = "false"
+          }
+        }
+      }
+    ]
+  })
+}
+
+resource "aws_s3_bucket_policy" "waf_log_bucket_policy" {
+  bucket = aws_s3_bucket.waf_log_bucket.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Id      = "AWSWAFLogDeliveryPolicy"
+    Statement = [
+      {
+        Sid    = "AWSWAFLogDeliveryWrite"
+        Effect = "Allow"
+        Principal = {
+          Service = "delivery.logs.amazonaws.com"
+        }
+        Action = "s3:PutObject"
+        Resource = [
+          for account_id in local.log_source_account_ids :
+          "${aws_s3_bucket.waf_log_bucket.arn}/AWSLogs/${account_id}/*"
+        ]
+        Condition = {
+          StringEquals = {
+            "s3:x-amz-acl"      = "bucket-owner-full-control"
+            "aws:SourceAccount" = local.log_source_account_ids
+          }
+          ArnLike = {
+            "aws:SourceArn" = local.waf_log_delivery_source_arns
+          }
+        }
+      },
+      {
+        Sid    = "AWSWAFLogDeliveryAclCheck"
+        Effect = "Allow"
+        Principal = {
+          Service = "delivery.logs.amazonaws.com"
+        }
+        Action = [
+          "s3:GetBucketAcl",
+          "s3:ListBucket"
+        ]
+        Resource = aws_s3_bucket.waf_log_bucket.arn
+        Condition = {
+          StringEquals = {
+            "aws:SourceAccount" = local.log_source_account_ids
+          }
+          ArnLike = {
+            "aws:SourceArn" = local.waf_log_delivery_source_arns
+          }
+        }
+      },
+      {
+        Sid    = "DenyInsecureTransport"
+        Effect = "Deny"
+        Principal = {
+          AWS = "*"
+        }
+        Action = "s3:*"
+        Resource = [
+          aws_s3_bucket.waf_log_bucket.arn,
+          "${aws_s3_bucket.waf_log_bucket.arn}/*"
         ]
         Condition = {
           Bool = {
@@ -1757,8 +1834,7 @@ resource "aws_s3_object" "service_log_intake_manifest" {
   key                    = "baseline/service-log-intake-manifest.json"
   content                = jsonencode(local.service_log_intake_manifest)
   content_type           = "application/json"
-  server_side_encryption = "aws:kms"
-  kms_key_id             = aws_kms_key.s3_cmk.arn
+  server_side_encryption = "AES256"
 
   depends_on = [
     aws_s3_bucket_policy.soc_athena_results_bucket_policy,
@@ -1771,8 +1847,7 @@ resource "aws_s3_object" "isms_p_control_mapping" {
   key                    = "baseline/isms-p-control-mapping.json"
   content                = jsonencode(local.isms_p_control_mapping)
   content_type           = "application/json"
-  server_side_encryption = "aws:kms"
-  kms_key_id             = aws_kms_key.s3_cmk.arn
+  server_side_encryption = "AES256"
 
   depends_on = [
     aws_s3_bucket_policy.soc_athena_results_bucket_policy,
@@ -1830,7 +1905,6 @@ resource "aws_config_delivery_channel" "channel" {
   name           = "fin-audit-config-channel"
   s3_bucket_name = aws_s3_bucket.soc_athena_results_bucket.id
   s3_key_prefix  = "soc-logs/config"
-  s3_kms_key_arn = aws_kms_key.s3_cmk.arn
   depends_on = [
     aws_config_configuration_recorder.recorder,
     aws_s3_bucket_policy.soc_athena_results_bucket_policy
@@ -2169,17 +2243,6 @@ resource "aws_iam_role_policy" "monthly_audit_report_lambda" {
         ]
       },
       {
-        Sid    = "UseReportKmsKey"
-        Effect = "Allow"
-        Action = [
-          "kms:Decrypt",
-          "kms:DescribeKey",
-          "kms:Encrypt",
-          "kms:GenerateDataKey*"
-        ]
-        Resource = aws_kms_key.s3_cmk.arn
-      },
-      {
         Sid      = "PublishAuditNotification"
         Effect   = "Allow"
         Action   = "sns:Publish"
@@ -2387,8 +2450,7 @@ resource "aws_athena_workgroup" "soc_logs" {
       output_location = "s3://${aws_s3_bucket.soc_athena_results_bucket.id}/athena-results/sc-audit/"
 
       encryption_configuration {
-        encryption_option = "SSE_KMS"
-        kms_key_arn       = aws_kms_key.s3_cmk.arn
+        encryption_option = "SSE_S3"
       }
     }
   }

@@ -13,9 +13,7 @@ SOC / Audit Account
 ├─ Audit VPC
 ├─ Peering 연결용 Subnet 2a/2c
 ├─ Route Tables
-├─ VPN EC2 (Corp 연결용, fin-soc-vpn-ec2)
 ├─ IAM Role (System-Admin-Role, Security-Audit-Role)
-├─ KMS CMK
 ├─ S3 Buckets
 │  ├─ SOC audit log bucket
 │  ├─ Staging log bucket
@@ -30,6 +28,10 @@ SOC / Audit Account
 ├─ SNS Notification
 ├─ ISMS-P aligned control mapping
 ├─ Service log intake manifest
+├─ Splunk SIEM EC2
+│  ├─ Splunk Web
+│  └─ Splunk HTTP Event Collector
+├─ CloudWatch Logs → Splunk forwarder Lambda
 └─ Monthly audit report Lambda
 ```
 
@@ -133,6 +135,125 @@ SOC  CloudWatch Logs → fin-athena-result-s3/soc-logs/cloudwatch-exports/
 
 워크로드 계정에는 Lambda를 만들지 않는다. 대신 Prod/Stg/Dev 각 계정에 SOC Lambda 실행 Role을 신뢰하는 `fin-cloudwatch-export-role` IAM Role만 필요하다.
 
+## Splunk SIEM 구성
+
+SOC 계정에는 Splunk Enterprise single-node SIEM을 EC2 self-managed 방식으로 구성한다. Splunk는 Free license group 기준인 500MB/day 모드로 전환하며, 기존 CloudWatch 중앙화와 S3 보관 구조는 유지한다. 중앙 CloudWatch Log Group 이벤트는 Lambda subscription filter를 통해 Splunk HEC로 전달한다.
+
+```text
+Prod / Stage / Dev / SOC CloudWatch Logs
+→ SOC centralized CloudWatch Log Groups
+→ CloudWatch Logs subscription filter
+→ fin-soc-splunk-cloudwatch-forwarder Lambda
+→ Splunk HEC
+→ Splunk Web search
+```
+
+Terraform이 생성하는 SIEM 리소스:
+
+- Splunk private subnet
+- NAT Gateway용 public egress subnet
+- Splunk EC2 instance, `t3.medium`
+- Splunk security group
+- Splunk instance profile
+- Splunk HEC 수신 설정
+- CloudWatch Logs subscription filter
+- CloudWatch Logs → Splunk HEC forwarder Lambda
+- GuardDuty detector 및 Organizations delegated admin 구성
+- Security Hub 계정 활성화
+- GuardDuty / Security Hub finding EventBridge forwarding
+- KMS 암호화 EBS
+- DLM 기반 EBS snapshot backup
+- CloudWatch EC2 auto recovery alarm
+- SSM Session Manager 접속 권한
+
+기본 Splunk 배포는 Docker 이미지 `splunk/splunk:latest`를 사용한다. EC2 user data는 부팅 시 Docker를 설치하고 Splunk 컨테이너를 systemd 서비스로 실행한 뒤, HTTP Event Collector 토큰을 생성한다. `splunk_tls_certificate_pem`, `splunk_tls_private_key_pem`, `splunk_tls_ca_pem`에 PKI 과업 인증서를 주입하면 Splunk Web / HEC 인증서 파일로 연계한다.
+
+### CloudWatch Log Group 지정
+
+CloudWatch Logs subscription filter는 prefix가 아니라 실제 Log Group 이름을 요구한다. `siem_cloudwatch_log_groups`에는 중앙화된 SOC CloudWatch Log Group 이름을 정확히 넣는다.
+
+```hcl
+siem_cloudwatch_log_groups = [
+  "/aws/cloudtrail/central",
+  "aws-waf-logs-fin-prod",
+  "/aws/application/vuln-bank"
+]
+```
+
+SOC VPC Flow Logs Log Group인 `/aws/vpc/flowlogs/fin-audit-vpc`는 Terraform이 자동으로 수집 대상에 포함한다.
+
+### 접근
+
+Splunk EC2에는 public IP와 SSH ingress를 만들지 않는다. Web UI는 SSM Session Manager port forwarding으로 접속한다.
+
+```bash
+terraform output splunk_web_ssm_port_forward_command
+```
+
+위 명령 실행 후 로컬 브라우저에서 접속한다.
+
+```text
+https://localhost:8000
+```
+
+초기 계정:
+
+```text
+admin / var.splunk_admin_password
+```
+
+Splunk Web 기본 포트는 `8000`이고, HEC 기본 포트는 `8088`이다.
+
+SSM 접속:
+
+```bash
+terraform output splunk_siem_ssm_start_session_command
+```
+
+Splunk Web 접근 CIDR은 `siem_dashboard_allowed_cidr_blocks`로 제한한다. HEC는 public CIDR로 열지 않고, VPC 내부 forwarder Lambda security group에서만 접근한다.
+
+### 연동 로그 소스
+
+아래 로그 소스를 Splunk 수집 대상으로 둔다.
+
+- CloudTrail
+- VPC Flow Logs
+- AWS Config
+- Security Hub Findings
+- GuardDuty Findings
+- ALB Access Logs
+- WAF Logs
+- EKS Audit Logs
+- CloudWatch Logs
+
+CloudTrail, VPC Flow Logs, AWS Config, ALB, WAF, EKS audit, 애플리케이션 CloudWatch Logs는 중앙 CloudWatch Log Group 이름을 `siem_cloudwatch_log_groups`에 추가해 subscription filter로 전달한다. Security Hub와 GuardDuty finding은 EventBridge rule에서 forwarder Lambda로 직접 전달한다. GuardDuty와 Security Hub의 전체 계정 범위는 AWS Organizations delegated admin 방식으로 구성한다.
+
+AWS Organizations 구성:
+
+```text
+Organizations management account
+→ SOC 계정을 GuardDuty delegated admin으로 지정
+→ SOC 계정을 Security Hub delegated admin으로 지정
+→ 조직 member 계정 GuardDuty/Security Hub 자동 활성화
+→ SOC Security Hub finding aggregator
+→ SOC EventBridge
+→ Splunk forwarder Lambda
+```
+
+`organization_management_profile`은 Organizations management account 권한을 가진 AWS CLI profile이어야 한다. `soc_account_id`를 비워두면 현재 SOC provider 계정 ID를 delegated admin account ID로 사용한다.
+
+S3에만 떨어지는 로그는 `fin-soc-splunk-s3-forwarder` Lambda가 ObjectCreated 이벤트를 받아 Splunk HEC로 전달한다. 대상 버킷은 `fin-prod-log-s3`, `fin-stg-log-s3`, `fin-dev-log-s3`, `aws-waf-logs-fin-prod-soc` 전체와 `fin-athena-result-s3/soc-logs/` prefix다.
+
+```text
+S3-only log object
+→ S3 ObjectCreated notification
+→ fin-soc-splunk-s3-forwarder Lambda
+→ Splunk HEC
+→ Splunk Web search
+```
+
+S3 forwarder는 gzip JSON, CloudTrail `Records`, 일반 JSON, 라인 기반 텍스트 로그를 처리한다. 객체 하나에서 지나치게 많은 이벤트가 발생하는 것을 막기 위해 `splunk_s3_forwarder_max_events_per_object`로 객체당 전송량을 제한한다.
+
 ## S3 Lifecycle 보관 기준
 
 ### 관련 법률
@@ -171,7 +292,7 @@ SOC  CloudWatch Logs → fin-athena-result-s3/soc-logs/cloudwatch-exports/
 
 - 원본 로그, 분석 결과, compliance 증적을 prefix로 분리한다.
 - CloudTrail, AWS Config, VPC Flow Logs로 접근기록과 변경이력을 남긴다.
-- S3 SSE-KMS, Public Access Block, bucket policy, SecureTransport deny를 적용한다.
+- S3 SSE-S3(AES256), Public Access Block, bucket policy, SecureTransport deny를 적용한다.
 - Athena 조회 결과와 원본 로그의 lifecycle을 분리한다.
 - 고유식별정보 또는 개인신용정보가 포함될 가능성이 있는 데이터는 국내 리전, 최소 수집, 마스킹, 접근권한 분리, 보존기간 만료 후 삭제를 전제로 한다.
 
@@ -211,7 +332,7 @@ SOC  CloudWatch Logs → fin-athena-result-s3/soc-logs/cloudwatch-exports/
 5. 보안통제
 
 - S3 Public Access Block, bucket policy, SecureTransport deny를 적용한다.
-- 저장 데이터는 SSE-KMS로 암호화하고 KMS key rotation을 활성화한다.
+- 저장 데이터는 S3 관리형 서버 측 암호화(SSE-S3, AES256)로 통일한다.
 - IAM 최소권한, MFA, 관리자 접근통제, 보안그룹 제한을 적용한다.
 - CloudTrail, AWS Config, VPC Flow Logs를 활성화하고 중앙 S3에 적재한다.
 - CloudTrail 로그 파일 검증, S3 versioning, Object Ownership, lifecycle을 적용한다.
@@ -372,7 +493,7 @@ SOC 쪽에서 이 값들을 넣으면:
 
 - SOC Route Table에 Prod / Dev / Stage CIDR route가 추가된다.
 - SOC S3 bucket policy가 Prod / Dev / Stage 로그 적재를 허용한다.
-- SOC KMS key policy가 Prod / Dev / Stage 로그 서비스의 KMS 사용을 허용한다.
+- SOC S3 bucket policy가 Prod / Dev / Stage 로그 서비스의 객체 적재를 허용한다.
 
 Prod / Dev / Stage 쪽에서도 반대 방향 route가 필요하다.
 
@@ -448,19 +569,21 @@ SOC Logs  → fin-athena-result-s3/soc-logs/
 
 SOC Terraform은 CloudTrail, AWS Config, SOC VPC Flow Logs를 직접 활성화하고 `fin-athena-result-s3/soc-logs/`로 적재한다. Production / Staging / Development 계정의 CloudWatch Logs export는 각 계정에서 실행하며, 이 Terraform은 export 대상 버킷과 `baseline/service-log-intake-manifest.json` 산출물을 준비한다.
 
-## KMS 구성
+## 암호화 구성
 
-현재 KMS는 EKS용이 아니라 SOC 로그 암호화용이다.
+SOC 로그 저장소는 모두 S3 관리형 서버 측 암호화(SSE-S3, AES256)로 통일한다.
 
-사용처:
+적용 대상:
 
-- SOC S3 buckets SSE-KMS
-- CloudTrail log encryption
-- AWS Config delivery encryption
-- VPC Flow Logs S3 delivery encryption
+- SOC S3 buckets 기본 암호화
+- CloudTrail S3 delivery
+- AWS Config S3 delivery
+- VPC Flow Logs S3 delivery
 - Athena query result encryption
 
 EKS NodeGroup / EBS 암호화를 구성할 경우에는 별도의 EKS/EBS KMS key를 만드는 것이 좋다. EKS Managed NodeGroup에서 EBS 암호화 KMS를 사용할 때는 Auto Scaling service-linked role에 KMS 권한이 필요하다.
+
+Splunk EC2 root EBS volume과 DLM snapshot은 `alias/fin-soc-splunk-ebs` KMS key로 암호화한다.
 
 ## 규제 준수 모니터링
 
@@ -500,6 +623,15 @@ ISMS-P 대응을 위해 `baseline/isms-p-control-mapping.json`을 `fin-athena-re
 - Production / Development / Staging 계정에는 `fin-cloudwatch-export-role` IAM Role을 만들고, SOC 중앙 Lambda Role이 AssumeRole 할 수 있도록 trust policy를 설정해야 한다.
 - CloudWatch Logs export는 계정과 리전별 active export task 제한이 있으므로, 중앙 Lambda는 active task가 있으면 해당 계정을 건너뛴다.
 
+## WAF 로그 수신 준비
+
+SOC 계정은 두 가지 WAF 로그 수신 경로를 준비한다.
+
+- 직접 S3 수신: `aws-waf-logs-fin-prod-soc` 버킷을 만들고 `delivery.logs.amazonaws.com`이 로그를 쓸 수 있도록 bucket policy를 구성한다. Workload 계정에서 WAF logging destination으로 이 버킷 ARN을 지정해야 실제 로그가 들어온다.
+- CloudWatch export 수신: Workload 계정의 `aws-waf-logs-` CloudWatch Logs log group을 SOC Lambda가 export할 수 있도록 prefix 목록에 포함한다. Workload 계정에는 `fin-cloudwatch-export-role`이 필요하다.
+
+WAF direct S3 logging은 AWS WAF 요구사항상 버킷 이름이 `aws-waf-logs-`로 시작해야 한다. 기존 `fin-prod-log-s3`는 CloudWatch export 보관 버킷으로 사용하고, direct WAF destination은 `waf_log_bucket_arn` output 값을 사용한다.
+
 ## 알림 이메일 설정
 
 `terraform.tfvars`에서 이메일을 설정하면 SNS 구독이 생성된다.
@@ -535,6 +667,6 @@ terraform.tfstate.backup
 .DS_Store
 ```
 
-특히 `terraform.tfstate`에는 실제 AWS 계정 ID, ARN, KMS ARN, 버킷명 등이 포함될 수 있다.
+특히 `terraform.tfstate`에는 실제 AWS 계정 ID, ARN, 버킷명 등이 포함될 수 있다.
 
 공유는 `terraform.tfvars.example`만 사용한다.

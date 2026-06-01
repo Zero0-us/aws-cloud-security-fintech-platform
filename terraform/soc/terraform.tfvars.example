@@ -1,4 +1,6 @@
 aws_region           = "ap-northeast-2"
+organization_management_profile = "management"
+soc_account_id                  = "882611631892"
 project_name         = "fintech-security-platform"
 environment          = "audit"
 owner                = "security-team"
@@ -10,14 +12,12 @@ enable_dns_hostnames = true
 peering_subnet_2a_cidr = "10.10.100.0/24"
 peering_subnet_2c_cidr = "10.10.101.0/24"
 
-kms_key_name        = "fin-s3-cmk"
-kms_key_alias       = "alias/fin-s3-cmk"
-kms_deletion_window = 7
-
 soc_audit_log_bucket_name      = "fin-prod-log-s3"
 stage_log_bucket_name          = "fin-stg-log-s3"
 dev_log_bucket_name            = "fin-dev-log-s3"
 soc_athena_results_bucket_name = "fin-athena-result-s3"
+waf_log_bucket_name            = "aws-waf-logs-fin-prod-soc"
+waf_log_source_regions         = ["ap-northeast-2", "us-east-1"]
 
 prod_vpc_peering_connection_id  = ""
 dev_vpc_peering_connection_id   = ""
@@ -35,6 +35,7 @@ monthly_audit_schedule_expression = "cron(0 0 1 * ? *)"
 cloudwatch_export_schedule_expression = "cron(0 18 * * ? *)"
 cloudwatch_export_role_name           = "fin-cloudwatch-export-role"
 cloudwatch_export_log_group_prefixes = [
+  "aws-waf-logs-",
   "/aws/cloudtrail/",
   "/aws/config/",
   "/aws/vpc/flowlogs/",
@@ -43,3 +44,48 @@ cloudwatch_export_log_group_prefixes = [
 ]
 cloudwatch_export_lookback_hours          = 24
 cloudwatch_export_max_tasks_per_account   = 1
+
+enable_splunk_siem      = true
+splunk_image            = "splunk/splunk:latest"
+splunk_admin_password   = "ChangeMe123!"
+splunk_hec_token        = "11111111-2222-3333-4444-555555555555"
+splunk_index            = "main"
+splunk_license_group    = "Free"
+siem_public_egress_subnet_cidr = "10.10.10.0/24"
+siem_private_subnet_cidr       = "10.10.11.0/24"
+siem_instance_type      = "t3.medium"
+siem_root_volume_size   = 100
+siem_key_name           = ""
+splunk_snapshot_time_utc             = "18:00"
+splunk_snapshot_retention_count      = 7
+
+# Restrict this to private, VPN, or peered CIDR ranges.
+siem_dashboard_allowed_cidr_blocks = ["10.0.0.0/8"]
+
+# Paste PKI-issued PEM material or inject it through tfvars/CI secret handling.
+splunk_tls_certificate_pem = ""
+splunk_tls_private_key_pem = ""
+splunk_tls_ca_pem          = ""
+
+# Exact centralized SOC CloudWatch Log Group names to forward into Splunk.
+# The SOC VPC Flow Logs group is added automatically by Terraform.
+siem_cloudwatch_log_groups = [
+  # "/aws/cloudtrail/central",
+  # "aws-waf-logs-fin-prod",
+  # "/aws/application/vuln-bank"
+]
+
+enable_splunk_s3_log_forwarding           = true
+splunk_s3_forwarder_max_events_per_object = 5000
+
+enable_guardduty                         = true
+enable_aws_organizations_security_admin  = true
+guardduty_finding_publishing_frequency   = "FIFTEEN_MINUTES"
+guardduty_disable_email_notification     = false
+prod_security_email                      = ""
+dev_security_email                       = ""
+stage_security_email                     = ""
+enable_security_hub                      = true
+securityhub_finding_aggregator_linking_mode = "ALL_REGIONS"
+securityhub_auto_enable_standards           = "DEFAULT"
+guardduty_auto_enable_organization_members  = "ALL"

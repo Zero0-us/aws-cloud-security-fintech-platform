@@ -15,9 +15,10 @@ resource "aws_vpc_endpoint" "s3" {
   service_name      = "com.amazonaws.${var.aws_region}.s3"
   vpc_endpoint_type = "Gateway"
 
-  route_table_ids = [
-    aws_route_table.peering_rt.id
-  ]
+  route_table_ids = concat(
+    [aws_route_table.peering_rt.id],
+    var.enable_splunk_siem ? [aws_route_table.siem_private[0].id] : []
+  )
 
   tags = {
     Name = "fin-soc-s3-endpoint"
