@@ -1,0 +1,20 @@
+# ============================================================
+# AWSPCAClusterIssuer — PROD
+# ============================================================
+# terraform apply 완료 후 아래 명령으로 ARN을 확인해 채워넣는다:
+#   cd terraform/prod
+#   terraform output -raw intermediate_ca_arn
+#
+# 적용 명령:
+#   kubectl apply -f cluster-issuer.yaml
+# 상태 확인:
+#   kubectl get awspcaclusterissuer fin-prod-pca-issuer
+# ============================================================
+apiVersion: awspca.cert-manager.io/v1beta1
+kind: AWSPCAClusterIssuer
+metadata:
+  name: fin-prod-pca-issuer
+spec:
+  # terraform output -raw intermediate_ca_arn 결과값으로 교체
+  arn: REPLACE_WITH_INTERMEDIATE_CA_ARN
+  region: ap-northeast-2

@@ -13,6 +13,7 @@ spec:
     metadata:
       labels:
         app: vuln-bank
+        mtls-enabled: "true"  # NetworkPolicy: mTLS 통신 허용 대상 식별 레이블
     spec:
       containers:
         - name: vuln-bank
@@ -26,9 +27,21 @@ spec:
                 name: vuln-bank-config
             - secretRef:
                 name: vuln-bank-secrets
+          env:
+            # cert-manager가 발급한 인증서 경로 — 앱이 mTLS 연결 시 참조
+            - name: TLS_CERT_PATH
+              value: /etc/tls/tls.crt
+            - name: TLS_KEY_PATH
+              value: /etc/tls/tls.key
+            - name: TLS_CA_PATH
+              value: /etc/tls/ca.crt
           volumeMounts:
             - name: uploads
               mountPath: /app/static/uploads
+            # cert-manager가 발급한 인증서 Secret을 읽기 전용으로 마운트
+            - name: tls-certs
+              mountPath: /etc/tls
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /healthz
@@ -55,6 +68,11 @@ spec:
       volumes:
         - name: uploads
           emptyDir: {}
+        # certificate.yaml의 Certificate 리소스가 발급한 Secret
+        - name: tls-certs
+          secret:
+            secretName: vuln-bank-tls-secret
+            defaultMode: 0400  # 소유자 읽기 전용 — 키 파일 보호
 ---
 apiVersion: v1
 kind: Service
