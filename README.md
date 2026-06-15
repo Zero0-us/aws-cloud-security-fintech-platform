@@ -13,8 +13,9 @@
 - Database: Amazon RDS PostgreSQL
 - Image Registry: Amazon ECR
 - Public Entry: ALB
-- Security: IAM, MFA, Security Group, WAF, KMS, CloudTrail, VPC Flow Logs, AWS Config, CloudWatch Logs
+- Security: IAM, MFA, Security Group, WAF, KMS, CloudTrail, VPC Flow Logs, AWS Config, CloudWatch Logs, **AWS Private CA, cert-manager, mTLS**
 - SOC: 중앙 S3 로그 저장소, Athena, Lambda, SNS, EventBridge 기반 분석 및 알림 구조
+- PKI/mTLS: AWS Private CA 기반 2-tier CA 구조(Root CA → Intermediate CA), cert-manager를 통한 Pod 간 mTLS 인증서 자동 발급·갱신
 
 ## Terraform 구조
 
@@ -22,7 +23,17 @@
 terraform/
   dev/              Dev 계정용 인프라 및 vuln-bank 배포 설정
   stg/              Stage 환경 인프라
+    modules/
+      pki/          AWS Private CA (Root CA, Intermediate CA, CRL S3, KMS)
+      cert-manager/ cert-manager + aws-privateca-issuer Helm 설치, IRSA 설정
+    services/
+      pki/          AWSPCAClusterIssuer, Certificate, NetworkPolicy 매니페스트
   prod/             Prod 계정용 인프라 및 vuln-bank 배포 설정
+    modules/
+      pki/          AWS Private CA (Root CA, Intermediate CA, CRL S3, KMS)
+      cert-manager/ cert-manager + aws-privateca-issuer Helm 설치, IRSA 설정
+    services/
+      pki/          AWSPCAClusterIssuer, Certificate, NetworkPolicy 매니페스트
   soc/              SOC 계정용 중앙 로그 저장 및 분석 인프라
   iam-provisioning/ IAM 사용자, 그룹, MFA 정책 자동화 구성
 ```
@@ -57,6 +68,14 @@ terraform/
 - CloudWatch Logs Export Role
 - SOC 중앙 S3 로그 전달 구조
 - VPC Peering은 제외
+- **PKI/mTLS**: AWS Private CA (Root CA RSA-4096 / Intermediate CA RSA-2048), CRL S3 + KMS, cert-manager + aws-privateca-issuer (Helm/IRSA), mTLS NetworkPolicy
+
+### STG
+
+- Prod와 동일한 PKI/mTLS 구성 (검증 환경)
+- AWS Private CA (Root CA, Intermediate CA)
+- cert-manager + aws-privateca-issuer Helm 설치
+- AWSPCAClusterIssuer, Certificate, NetworkPolicy 매니페스트
 
 ### SOC
 
@@ -80,11 +99,61 @@ Terraform 인프라 생성
 -> SOC 계정에서 로그 저장/분석/알림
 ```
 
-환경별 상세 명령은 각 Terraform 폴더의 배포 문서를 참고합니다.
+### PKI/mTLS 배포 순서
+
+PKI 구성은 반드시 아래 순서로 진행합니다.
+
+```text
+1. SOC 계정 Terraform apply (로그 수집 인프라 선행 구성)
+
+2. STG Terraform apply
+   terraform/stg/
+   -> AWS Private CA 생성 (Root CA → Intermediate CA 자동 서명)
+   -> cert-manager, aws-privateca-issuer Helm 설치 (IRSA 포함)
+
+3. STG kubectl apply (순서 중요)
+   kubectl apply -f terraform/stg/services/pki/cluster-issuer.yaml
+   kubectl apply -f terraform/stg/services/pki/certificate.yaml
+   kubectl apply -f terraform/stg/services/pki/network-policy.yaml
+   kubectl apply -f terraform/stg/services/vuln-bank/deployment.yaml
+
+4. STG 검증 완료 후 PROD 동일 순서로 적용
+   cd terraform/prod && terraform apply
+   kubectl apply -f terraform/prod/services/pki/cluster-issuer.yaml
+   kubectl apply -f terraform/prod/services/pki/certificate.yaml
+   kubectl apply -f terraform/prod/services/pki/network-policy.yaml
+   kubectl apply -f terraform/prod/services/vuln-bank/deployment.yaml
+```
+
+> `cluster-issuer.yaml`의 `REPLACE_WITH_INTERMEDIATE_CA_ARN` 값은  
+> `terraform output -raw intermediate_ca_arn` 출력 결과로 교체해야 합니다.
+
+상세 단계별 명령은 각 환경의 PKI 배포 문서를 참고합니다.
+
+- `terraform/stg/services/pki/README.md`
+- `terraform/prod/services/pki/README.md`
+
+환경별 전체 배포 문서:
 
 - `terraform/dev/DEV-DEPLOY-STEPS.md`
 - `terraform/prod/REDEPLOY-STEPS.md`
 - `terraform/prod/VULN-BANK-DEPLOY.md`
+
+## 기술 스택
+
+| 구분 | 기술 |
+|------|------|
+| 컨테이너 오케스트레이션 | Amazon EKS, Kubernetes |
+| 데이터베이스 | Amazon RDS PostgreSQL |
+| 이미지 레지스트리 | Amazon ECR |
+| 네트워크 보안 | Security Group, WAF, VPC Flow Logs, NetworkPolicy |
+| 인증/인가 | IAM, MFA, IRSA (IAM Roles for Service Accounts) |
+| PKI/인증서 | **AWS Private CA (ACM PCA)**, **cert-manager**, **aws-privateca-issuer** |
+| 서비스 간 통신 보안 | **mTLS** (mutual TLS via Kubernetes NetworkPolicy + cert-manager) |
+| 암호화 | KMS (CMK), S3 SSE-KMS, RDS 암호화 |
+| 감사 로그 | CloudTrail, AWS Config, CloudWatch Logs |
+| 보안 분석 | Athena, Lambda, SNS, EventBridge (SOC 계정) |
+| IaC | Terraform, Helm |
 
 ## 보안 설계 기준
 
@@ -92,7 +161,7 @@ Terraform 인프라 생성
 
 - 서비스별 보안 그룹 및 네트워크 격리
 - RDS 암호화 및 Private Subnet 배치
-- IAM 최소 권한 그룹/정책 구성
+- IAM 최소 권한 그룹/정책 구성k
 - MFA 의무화 정책
 - CloudTrail 기반 API 감사 로그
 - VPC Flow Logs 기반 네트워크 흐름 로그
@@ -100,6 +169,9 @@ Terraform 인프라 생성
 - WAF 기반 웹 요청 보호
 - CloudWatch Logs 기반 로그 보관 및 SOC Export
 - SOC 중앙 S3 기반 장기 로그 저장
+- **AWS Private CA 기반 내부 PKI (Root CA → Intermediate CA 2-tier 구조)**
+- **cert-manager + aws-privateca-issuer를 통한 Pod 인증서 자동 발급·갱신**
+- **mTLS NetworkPolicy를 통한 Pod 간 서비스 메시 수준 인증 강제**
 
 ## 주의 사항
 

@@ -53,3 +53,8 @@ output "cloudtrail_s3_bucket" {
 output "cloudtrail_log_group" {
   value = module.stg_audit.cloudtrail_log_group
 }
+
+output "intermediate_ca_arn" {
+  description = "Intermediate CA ARN. cert-manager AWSPCAClusterIssuer에 전달."
+  value       = module.stg_pki.intermediate_ca_arn
+}
