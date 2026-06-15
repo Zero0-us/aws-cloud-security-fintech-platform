@@ -41,12 +41,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TF_DIR="${SCRIPT_DIR}/terraform/${ENV}"
 PKI_DIR="${TF_DIR}/services/pki"
 VULN_BANK_DIR="${TF_DIR}/services/vuln-bank"
+SVC_DIR="${TF_DIR}/services"
 
 CLUSTER_ISSUER_TMPL="${PKI_DIR}/cluster-issuer.yaml"
 CLUSTER_ISSUER_TMP="/tmp/cluster-issuer-${ENV}-$$.yaml"
+INGRESS_TMPL="${SVC_DIR}/ingress.yaml"
+INGRESS_TMP="/tmp/ingress-${ENV}-$$.yaml"
 
 [[ -d "$TF_DIR" ]]            || die "Terraform 디렉토리를 찾을 수 없습니다: $TF_DIR"
 [[ -f "$CLUSTER_ISSUER_TMPL" ]] || die "cluster-issuer.yaml이 없습니다: $CLUSTER_ISSUER_TMPL"
+[[ -f "$INGRESS_TMPL" ]]        || die "ingress.yaml이 없습니다: $INGRESS_TMPL"
 
 # ── 의존성 체크 ───────────────────────────────────────────────
 check_deps() {
@@ -76,6 +80,32 @@ tf_destroy() {
   info "[$ENV] terraform destroy..."
   terraform -chdir="$TF_DIR" destroy -auto-approve
   success "[$ENV] terraform destroy 완료"
+}
+
+# ── ACM 인증서 ARN 가져오기 ───────────────────────────────────
+get_acm_cert_arn() {
+  info "[$ENV] acm_certificate_arn 조회 중..."
+  local arn
+  arn=$(terraform -chdir="$TF_DIR" output -raw acm_certificate_arn 2>/dev/null) \
+    || die "acm_certificate_arn output 조회 실패. terraform apply가 완료됐는지 확인하세요."
+  [[ "$arn" == arn:aws:acm:* ]] \
+    || die "올바른 ACM ARN 형식이 아닙니다: $arn"
+  echo "$arn"
+}
+
+# ── ingress.yaml ACM ARN 치환 후 적용 ─────────────────────────
+apply_ingress_https() {
+  local cert_arn="$1"
+  sed "s|REPLACE_WITH_ACM_CERT_ARN|${cert_arn}|g" \
+    "$INGRESS_TMPL" > "$INGRESS_TMP"
+  success "ingress.yaml ACM ARN 치환 완료"
+  info "  ARN: $cert_arn"
+
+  info "[$ENV] HTTPS Ingress 적용..."
+  kubectl apply -f "$INGRESS_TMP"
+  success "[$ENV] Ingress HTTPS 적용 완료"
+
+  rm -f "$INGRESS_TMP"
 }
 
 # ── Intermediate CA ARN 가져오기 ──────────────────────────────
@@ -168,9 +198,11 @@ print_summary() {
   local arn="$1"
   echo ""
   echo -e "${GREEN}══════════════════════════════════════════${NC}"
-  echo -e "${GREEN}  [$ENV] PKI/mTLS 배포 완료${NC}"
+  echo -e "${GREEN}  [$ENV] PKI/mTLS + HTTPS 배포 완료${NC}"
   echo -e "${GREEN}══════════════════════════════════════════${NC}"
+  echo "  ACM Certificate ARN : ${CERT_ARN}"
   echo "  Intermediate CA ARN : $arn"
+  echo "  Ingress             : kubectl get ingress fintech-ingress -n default"
   echo "  ClusterIssuer       : kubectl get awspcaclusterissuer fin-${ENV}-pca-issuer"
   echo "  Certificate         : kubectl describe certificate vuln-bank-tls -n default"
   echo "  Secret              : kubectl get secret vuln-bank-tls-secret -n default"
@@ -184,6 +216,8 @@ check_deps
 case "$CMD" in
   apply)
     tf_apply
+    CERT_ARN=$(get_acm_cert_arn)
+    apply_ingress_https "$CERT_ARN"
     ARN=$(get_intermediate_ca_arn)
     kubectl_apply_pki "$ARN"
     print_summary "$ARN"
@@ -192,6 +226,8 @@ case "$CMD" in
     tf_destroy
     ;;
   pki)
+    CERT_ARN=$(get_acm_cert_arn)
+    apply_ingress_https "$CERT_ARN"
     ARN=$(get_intermediate_ca_arn)
     kubectl_apply_pki "$ARN"
     print_summary "$ARN"

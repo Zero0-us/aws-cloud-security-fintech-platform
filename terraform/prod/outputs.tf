@@ -58,3 +58,8 @@ output "intermediate_ca_arn" {
   description = "Intermediate CA ARN. cert-manager AWSPCAClusterIssuer에 전달."
   value       = module.prod_pki.intermediate_ca_arn
 }
+
+output "acm_certificate_arn" {
+  description = "ALB HTTPS 리스너에 부착할 ACM 인증서 ARN"
+  value       = aws_acm_certificate_validation.api.certificate_arn
+}
