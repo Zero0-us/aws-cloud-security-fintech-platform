@@ -7,4 +7,6 @@ data:
   DB_PORT: "5432"
   DB_NAME: "vulnerable_bank"
   DEEPSEEK_API_KEY: "demo-key"
+  # [보안] RDS SSL 강제 적용 — psycopg2가 표준 PostgreSQL 환경변수를 자동으로 읽음
+  PGSSLMODE: "require"
 
