@@ -34,7 +34,8 @@ module "stg_eks" {
   vpc_id          = module.stg_vpc.vpc_id
   private_subnets = module.stg_vpc.private_subnet_ids
 
-  access_entries = var.eks_access_entries
+  access_entries      = var.eks_access_entries
+  public_access_cidrs = var.eks_public_access_cidrs
 
   depends_on = [module.stg_vpc]
 }
