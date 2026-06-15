@@ -84,3 +84,26 @@ module "stg_log_export_role" {
   soc_account_id       = var.soc_account_id
   soc_lambda_role_name = var.soc_lambda_role_name
 }
+
+# ============================================================
+# PKI — AWS Private CA (Root CA → Intermediate CA)
+# ============================================================
+module "stg_pki" {
+  source   = "./modules/pki"
+  env_name = var.env_name
+}
+
+# ============================================================
+# cert-manager + aws-privateca-issuer + AWSPCAClusterIssuer
+# ============================================================
+module "stg_cert_manager" {
+  source = "./modules/cert-manager"
+
+  env_name                = var.env_name
+  cluster_name            = module.stg_eks.cluster_name
+  oidc_provider_arn       = module.stg_eks.oidc_provider_arn
+  cluster_oidc_issuer_url = module.stg_eks.cluster_oidc_issuer_url
+  intermediate_ca_arn     = module.stg_pki.intermediate_ca_arn
+
+  depends_on = [module.stg_eks, module.stg_pki]
+}
