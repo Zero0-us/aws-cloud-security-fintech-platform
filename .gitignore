@@ -27,3 +27,10 @@ crash.log
 /secrets/
 *.b64
 /reports/*.tmp
+
+# VulnBank
+services/vuln-bank/.env
+services/vuln-bank/static/uploads/
+services/vuln-bank/__pycache__/
+services/vuln-bank/**/__pycache__/
+services/vuln-bank/*.pyc
