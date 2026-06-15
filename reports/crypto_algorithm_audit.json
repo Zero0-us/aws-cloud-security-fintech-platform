@@ -1,0 +1,1299 @@
+{
+  "generated_at": "2026-06-15T06:12:52.889403+00:00",
+  "repo": "C:\\Users\\polis\\Downloads\\aws-cloud-security-fintech-platform-main\\aws-cloud-security-fintech-platform-main",
+  "weak_algorithm_count": 0,
+  "approved_algorithm_count": 213,
+  "weak_algorithms": [],
+  "approved_algorithms": [
+    {
+      "algorithm": "KMS",
+      "file": "README.md",
+      "line": 16,
+      "text": "- Security: IAM, MFA, Security Group, WAF, KMS, CloudTrail, VPC Flow Logs, AWS Config, CloudWatch Logs, **AWS Private CA, cert-manager, mTLS**"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "README.md",
+      "line": 27,
+      "text": "pki/          AWS Private CA (Root CA, Intermediate CA, CRL S3, KMS)"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "README.md",
+      "line": 33,
+      "text": "pki/          AWS Private CA (Root CA, Intermediate CA, CRL S3, KMS)"
+    },
+    {
+      "algorithm": "RSA-2048+",
+      "file": "README.md",
+      "line": 71,
+      "text": "- **PKI/mTLS**: AWS Private CA (Root CA RSA-4096 / Intermediate CA RSA-2048), CRL S3 + KMS, cert-manager + aws-privateca-issuer (Helm/IRSA), mTLS NetworkPolicy"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "README.md",
+      "line": 71,
+      "text": "- **PKI/mTLS**: AWS Private CA (Root CA RSA-4096 / Intermediate CA RSA-2048), CRL S3 + KMS, cert-manager + aws-privateca-issuer (Helm/IRSA), mTLS NetworkPolicy"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "README.md",
+      "line": 83,
+      "text": "- KMS 기반 로그 암호화"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "README.md",
+      "line": 153,
+      "text": "| 암호화 | KMS (CMK), S3 SSE-KMS, RDS 암호화 |"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "scripts/kms/manage_kms_keys.py",
+      "line": 2,
+      "text": "\"\"\"Automate AWS KMS key create, encrypted data-key storage, rotation enablement, and disposal.\"\"\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "scripts/kms/manage_kms_keys.py",
+      "line": 16,
+      "text": "result = subprocess.run([\"aws\", \"kms\", *args, \"--region\", region], capture_output=True, text=True)"
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "scripts/kms/manage_kms_keys.py",
+      "line": 49,
+      "text": "\"SYMMETRIC_DEFAULT\","
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "scripts/kms/manage_kms_keys.py",
+      "line": 66,
+      "text": "data_key = aws([\"generate-data-key\", \"--key-id\", alias_name(alias), \"--key-spec\", \"AES_256\"], region)"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "scripts/kms/manage_kms_keys.py",
+      "line": 78,
+      "text": "parser = argparse.ArgumentParser(description=\"KMS lifecycle automation for crypto optimization evidence\")"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "scripts/kms/manage_kms_keys.py",
+      "line": 82,
+      "text": "parser.add_argument(\"--description\", default=\"Fintech platform application crypto KMS key\")"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/crypto-kms/main.tf",
+      "line": 28,
+      "text": "resource \"aws_kms_key\" \"app_crypto\" {"
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/crypto-kms/main.tf",
+      "line": 37,
+      "text": "Algorithm   = \"SYMMETRIC_DEFAULT-AES-256\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/crypto-kms/main.tf",
+      "line": 43,
+      "text": "target_key_id = aws_kms_key.app_crypto.key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/crypto-kms/main.tf",
+      "line": 47,
+      "text": "value = aws_kms_key.app_crypto.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 14,
+      "text": "description = \"SOC KMS key ARN for central log bucket encryption. Leave empty until the SOC key ARN is available.\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 61,
+      "text": "# [보안] CloudWatch Log Group 암호화용 KMS CMK (Dev 전 Log Group 공통)"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 63,
+      "text": "resource \"aws_kms_key\" \"cloudwatch\" {"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 64,
+      "text": "description             = \"KMS key for CloudWatch Logs encryption (dev)\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 75,
+      "text": "Action    = \"kms:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 85,
+      "text": "\"kms:Encrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 86,
+      "text": "\"kms:Decrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 87,
+      "text": "\"kms:ReEncrypt*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 88,
+      "text": "\"kms:GenerateDataKey*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 89,
+      "text": "\"kms:DescribeKey\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 94,
+      "text": "\"kms:EncryptionContext:aws:logs:arn\" = \"arn:aws:logs:${var.region}:${data.aws_caller_identity.current.account_id}:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 106,
+      "text": "target_key_id = aws_kms_key.cloudwatch.key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 112,
+      "text": "kms_key_id        = aws_kms_key.cloudwatch.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 159,
+      "text": "kms_key_id                    = var.soc_log_kms_key_arn == \"\" ? null : var.soc_log_kms_key_arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 178,
+      "text": "kms_key_id        = aws_kms_key.cloudwatch.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/audit.tf",
+      "line": 343,
+      "text": "kms_key_id        = aws_kms_key.cloudwatch.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/DEV-DEPLOY-STEPS.md",
+      "line": 43,
+      "text": "Before applying, make sure the SOC account has prepared `fin-dev-log-s3` and its bucket/KMS policies for this separate Dev account."
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/dev/ecr.tf",
+      "line": 11,
+      "text": "encryption_type = \"AES256\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/dev/README.md",
+      "line": 52,
+      "text": "Apply `terraform/soc` first or otherwise prepare the SOC log bucket/KMS policy so the Dev account can deliver CloudTrail, AWS Config, WAF, and ALB logs."
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/iam-provisioning/lambda.tf",
+      "line": 43,
+      "text": "source_code_hash = data.archive_file.request_parser.output_base64sha256"
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/iam-provisioning/lambda.tf",
+      "line": 87,
+      "text": "source_code_hash = data.archive_file.iam_executor.output_base64sha256"
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/iam-provisioning/lambda.tf",
+      "line": 128,
+      "text": "source_code_hash = data.archive_file.discord_notifier.output_base64sha256"
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/iam-provisioning/lambda.tf",
+      "line": 167,
+      "text": "source_code_hash = data.archive_file.approval_handler.output_base64sha256"
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/iam-provisioning/s3.tf",
+      "line": 28,
+      "text": "sse_algorithm = \"AES256\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 12,
+      "text": "#   ❌ SOC 계정의 S3 버킷/KMS/Athena/Glue/GuardDuty/Security Hub"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 30,
+      "text": "# [보안] VPC Flow Logs CloudWatch Log Group 암호화용 KMS CMK"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 31,
+      "text": "resource \"aws_kms_key\" \"cloudwatch_vpc_flow_logs\" {"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 33,
+      "text": "description             = \"KMS key for VPC Flow Logs CloudWatch Log Group encryption (${var.env_name})\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 44,
+      "text": "Action    = \"kms:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 54,
+      "text": "\"kms:Encrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 55,
+      "text": "\"kms:Decrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 56,
+      "text": "\"kms:ReEncrypt*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 57,
+      "text": "\"kms:GenerateDataKey*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 58,
+      "text": "\"kms:DescribeKey\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 63,
+      "text": "\"kms:EncryptionContext:aws:logs:arn\" = \"arn:aws:logs:${var.region}:${data.aws_caller_identity.current.account_id}:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 80,
+      "text": "target_key_id = aws_kms_key.cloudwatch_vpc_flow_logs[0].key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/monitoring.tf",
+      "line": 88,
+      "text": "kms_key_id        = aws_kms_key.cloudwatch_vpc_flow_logs[0].arn"
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/soc/main.tf",
+      "line": 384,
+      "text": "sse_algorithm = \"AES256\""
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/soc/main.tf",
+      "line": 394,
+      "text": "sse_algorithm = \"AES256\""
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/soc/main.tf",
+      "line": 404,
+      "text": "sse_algorithm = \"AES256\""
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/soc/main.tf",
+      "line": 414,
+      "text": "sse_algorithm = \"AES256\""
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/soc/main.tf",
+      "line": 424,
+      "text": "sse_algorithm = \"AES256\""
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/soc/main.tf",
+      "line": 1837,
+      "text": "server_side_encryption = \"AES256\""
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/soc/main.tf",
+      "line": 1850,
+      "text": "server_side_encryption = \"AES256\""
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/soc/main.tf",
+      "line": 2261,
+      "text": "source_code_hash = data.archive_file.monthly_audit_report.output_base64sha256"
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/soc/main.tf",
+      "line": 2391,
+      "text": "source_code_hash = data.archive_file.cloudwatch_logs_export.output_base64sha256"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/soc/README.md",
+      "line": 164,
+      "text": "- KMS 암호화 EBS"
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/soc/README.md",
+      "line": 295,
+      "text": "- S3 SSE-S3(AES256), Public Access Block, bucket policy, SecureTransport deny를 적용한다."
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/soc/README.md",
+      "line": 335,
+      "text": "- 저장 데이터는 S3 관리형 서버 측 암호화(SSE-S3, AES256)로 통일한다."
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/soc/README.md",
+      "line": 574,
+      "text": "SOC 로그 저장소는 모두 S3 관리형 서버 측 암호화(SSE-S3, AES256)로 통일한다."
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/soc/README.md",
+      "line": 584,
+      "text": "EKS NodeGroup / EBS 암호화를 구성할 경우에는 별도의 EKS/EBS KMS key를 만드는 것이 좋다. EKS Managed NodeGroup에서 EBS 암호화 KMS를 사용할 때는 Auto Scaling service-linked role에 KMS 권한이 필요하다."
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/soc/README.md",
+      "line": 586,
+      "text": "Splunk EC2 root EBS volume과 DLM snapshot은 `alias/fin-soc-splunk-ebs` KMS key로 암호화한다."
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/soc/siem.tf",
+      "line": 83,
+      "text": "resource \"aws_kms_key\" \"splunk_ebs\" {"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/soc/siem.tf",
+      "line": 85,
+      "text": "description             = \"KMS key for Splunk SIEM EBS volumes and snapshots\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/soc/siem.tf",
+      "line": 90,
+      "text": "Name = \"fin-soc-splunk-ebs-kms\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/soc/siem.tf",
+      "line": 97,
+      "text": "target_key_id = aws_kms_key.splunk_ebs[0].key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/soc/siem.tf",
+      "line": 329,
+      "text": "kms_key_id            = aws_kms_key.splunk_ebs[0].arn"
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/soc/siem.tf",
+      "line": 488,
+      "text": "source_code_hash = data.archive_file.splunk_cloudwatch_forwarder[0].output_base64sha256"
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/soc/siem.tf",
+      "line": 612,
+      "text": "source_code_hash = data.archive_file.splunk_s3_forwarder[0].output_base64sha256"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 12,
+      "text": "#   ❌ SOC 계정의 S3 버킷/KMS/Athena/Glue/GuardDuty/Security Hub"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 30,
+      "text": "# [보안] VPC Flow Logs CloudWatch Log Group 암호화용 KMS CMK"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 31,
+      "text": "resource \"aws_kms_key\" \"cloudwatch_vpc_flow_logs\" {"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 33,
+      "text": "description             = \"KMS key for VPC Flow Logs CloudWatch Log Group encryption (${var.env_name})\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 44,
+      "text": "Action    = \"kms:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 54,
+      "text": "\"kms:Encrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 55,
+      "text": "\"kms:Decrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 56,
+      "text": "\"kms:ReEncrypt*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 57,
+      "text": "\"kms:GenerateDataKey*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 58,
+      "text": "\"kms:DescribeKey\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 63,
+      "text": "\"kms:EncryptionContext:aws:logs:arn\" = \"arn:aws:logs:${var.region}:${data.aws_caller_identity.current.account_id}:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 80,
+      "text": "target_key_id = aws_kms_key.cloudwatch_vpc_flow_logs[0].key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/monitoring.tf",
+      "line": 88,
+      "text": "kms_key_id        = aws_kms_key.cloudwatch_vpc_flow_logs[0].arn"
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 89,
+      "text": "sse_algorithm = \"AES256\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 174,
+      "text": "# [보안] CloudWatch Logs 암호화용 KMS CMK"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 176,
+      "text": "resource \"aws_kms_key\" \"cloudwatch\" {"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 177,
+      "text": "description             = \"KMS key for CloudWatch Logs encryption (${var.env_name})\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 188,
+      "text": "Action    = \"kms:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 198,
+      "text": "\"kms:Encrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 199,
+      "text": "\"kms:Decrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 200,
+      "text": "\"kms:ReEncrypt*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 201,
+      "text": "\"kms:GenerateDataKey*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 202,
+      "text": "\"kms:DescribeKey\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 207,
+      "text": "\"kms:EncryptionContext:aws:logs:arn\" = \"arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 219,
+      "text": "target_key_id = aws_kms_key.cloudwatch.key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/audit/main.tf",
+      "line": 225,
+      "text": "kms_key_id        = aws_kms_key.cloudwatch.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/database/kms.tf",
+      "line": 5,
+      "text": "resource \"aws_kms_key\" \"rds\" {"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/database/kms.tf",
+      "line": 6,
+      "text": "description             = \"KMS Key for RDS encryption\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/database/kms.tf",
+      "line": 18,
+      "text": "Action    = \"kms:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/database/kms.tf",
+      "line": 26,
+      "text": "\"kms:Encrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/database/kms.tf",
+      "line": 27,
+      "text": "\"kms:Decrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/database/kms.tf",
+      "line": 28,
+      "text": "\"kms:GenerateDataKey*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/database/kms.tf",
+      "line": 38,
+      "text": "target_key_id = aws_kms_key.rds.key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/database/main.tf",
+      "line": 50,
+      "text": "kms_key_id        = aws_kms_key.rds.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/database/secrets.tf",
+      "line": 11,
+      "text": "# KMS 키를 사용하여 암호화 (이미 만든 fin-rds-cmk 활용 가능)"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/database/secrets.tf",
+      "line": 12,
+      "text": "kms_key_id = aws_kms_key.rds.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/eks/ecr.tf",
+      "line": 19,
+      "text": "encryption_type = \"KMS\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/eks/main.tf",
+      "line": 2,
+      "text": "# [P-C2] EKS Secret 암호화용 KMS CMK + Alias"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/eks/main.tf",
+      "line": 5,
+      "text": "# 커스텀 KMS 키 + alias/fin-eks-cmk 로 변경."
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/eks/main.tf",
+      "line": 7,
+      "text": "resource \"aws_kms_key\" \"eks\" {"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/eks/main.tf",
+      "line": 8,
+      "text": "description             = \"KMS CMK for EKS Secret encryption (fin-eks-cmk)\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/eks/main.tf",
+      "line": 19,
+      "text": "Action    = \"kms:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/eks/main.tf",
+      "line": 28,
+      "text": "target_key_id = aws_kms_key.eks.key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/eks/main.tf",
+      "line": 47,
+      "text": "# [P-C2] 커스텀 KMS CMK로 Secret 암호화 (alias/fin-eks-cmk)"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/eks/main.tf",
+      "line": 50,
+      "text": "provider_key_arn = aws_kms_key.eks.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/eks/variables.tf",
+      "line": 38,
+      "text": "# KMS 시크릿 암호화 기능 활성화 변수 추가"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/eks/variables.tf",
+      "line": 41,
+      "text": "description = \"EKS Secret 암호화를 위한 KMS CMK 활성화 여부\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/iam/main.tf",
+      "line": 83,
+      "text": "\"kms:*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/iam/main.tf",
+      "line": 193,
+      "text": "\"kms:Describe*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/iam/main.tf",
+      "line": 194,
+      "text": "\"kms:Get*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/iam/main.tf",
+      "line": 195,
+      "text": "\"kms:List*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 5,
+      "text": "# KMS CMK — PKI 관련 S3 버킷 암호화"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 7,
+      "text": "resource \"aws_kms_key\" \"pki\" {"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 8,
+      "text": "description             = \"KMS CMK for PKI CRL S3 bucket (fin-${var.env_name}-pki)\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 19,
+      "text": "Action    = \"kms:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 26,
+      "text": "Action    = [\"kms:GenerateDataKey\", \"kms:Decrypt\"]"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 38,
+      "text": "Action    = [\"kms:GenerateDataKey\", \"kms:Decrypt\"]"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 58,
+      "text": "target_key_id = aws_kms_key.pki.key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 90,
+      "text": "sse_algorithm     = \"aws:kms\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 91,
+      "text": "kms_master_key_id = aws_kms_key.pki.arn"
+    },
+    {
+      "algorithm": "RSA-2048+",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 155,
+      "text": "# RSA 4096 / SHA-512 로 최상위 신뢰 보장."
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 155,
+      "text": "# RSA 4096 / SHA-512 로 최상위 신뢰 보장."
+    },
+    {
+      "algorithm": "RSA-2048+",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 161,
+      "text": "key_algorithm     = \"RSA_4096\""
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 162,
+      "text": "signing_algorithm = \"SHA512WITHRSA\""
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 199,
+      "text": "signing_algorithm           = \"SHA512WITHRSA\""
+    },
+    {
+      "algorithm": "RSA-2048+",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 220,
+      "text": "# RSA 2048 / SHA-256 — 엔드포인트 인증서 발급에 적합한 키 크기."
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 220,
+      "text": "# RSA 2048 / SHA-256 — 엔드포인트 인증서 발급에 적합한 키 크기."
+    },
+    {
+      "algorithm": "RSA-2048+",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 226,
+      "text": "key_algorithm     = \"RSA_2048\""
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 227,
+      "text": "signing_algorithm = \"SHA256WITHRSA\""
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/prod/modules/pki/main.tf",
+      "line": 264,
+      "text": "signing_algorithm           = \"SHA256WITHRSA\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/pki/outputs.tf",
+      "line": 43,
+      "text": "description = \"PKI KMS CMK ARN\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/pki/outputs.tf",
+      "line": 44,
+      "text": "value       = aws_kms_key.pki.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/security/main.tf",
+      "line": 59,
+      "text": "description = \"HTTPS to AWS APIs (ECR, Secrets Manager, KMS, ACM PCA)\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/security/main.tf",
+      "line": 100,
+      "text": "# [CA-06] egress allowlist — AWS 관리형 API(CloudWatch, KMS)만 허용"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/prod/modules/security/main.tf",
+      "line": 102,
+      "text": "description = \"HTTPS to AWS APIs (CloudWatch Logs, KMS)\""
+    },
+    {
+      "algorithm": "AES-256",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 89,
+      "text": "sse_algorithm = \"AES256\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 174,
+      "text": "# [보안] CloudWatch Logs 암호화용 KMS CMK"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 175,
+      "text": "resource \"aws_kms_key\" \"cloudwatch\" {"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 176,
+      "text": "description             = \"KMS key for CloudWatch Logs encryption (${var.env_name})\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 187,
+      "text": "Action    = \"kms:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 197,
+      "text": "\"kms:Encrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 198,
+      "text": "\"kms:Decrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 199,
+      "text": "\"kms:ReEncrypt*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 200,
+      "text": "\"kms:GenerateDataKey*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 201,
+      "text": "\"kms:DescribeKey\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 206,
+      "text": "\"kms:EncryptionContext:aws:logs:arn\" = \"arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 218,
+      "text": "target_key_id = aws_kms_key.cloudwatch.key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/audit/main.tf",
+      "line": 224,
+      "text": "kms_key_id        = aws_kms_key.cloudwatch.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/database/kms.tf",
+      "line": 5,
+      "text": "resource \"aws_kms_key\" \"rds\" {"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/database/kms.tf",
+      "line": 6,
+      "text": "description             = \"KMS Key for RDS encryption\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/database/kms.tf",
+      "line": 18,
+      "text": "Action    = \"kms:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/database/kms.tf",
+      "line": 26,
+      "text": "\"kms:Encrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/database/kms.tf",
+      "line": 27,
+      "text": "\"kms:Decrypt\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/database/kms.tf",
+      "line": 28,
+      "text": "\"kms:GenerateDataKey*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/database/kms.tf",
+      "line": 38,
+      "text": "target_key_id = aws_kms_key.rds.key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/database/main.tf",
+      "line": 50,
+      "text": "kms_key_id        = aws_kms_key.rds.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/database/secrets.tf",
+      "line": 11,
+      "text": "# KMS 키를 사용하여 암호화 (이미 만든 fin-rds-cmk 활용 가능)"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/database/secrets.tf",
+      "line": 12,
+      "text": "kms_key_id = aws_kms_key.rds.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/eks/ecr.tf",
+      "line": 19,
+      "text": "encryption_type = \"KMS\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/eks/main.tf",
+      "line": 2,
+      "text": "# [P-C2] EKS Secret 암호화용 KMS CMK + Alias"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/eks/main.tf",
+      "line": 5,
+      "text": "# 커스텀 KMS 키 + alias/fin-eks-cmk 로 변경."
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/eks/main.tf",
+      "line": 7,
+      "text": "resource \"aws_kms_key\" \"eks\" {"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/eks/main.tf",
+      "line": 8,
+      "text": "description             = \"KMS CMK for EKS Secret encryption (fin-eks-cmk)\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/eks/main.tf",
+      "line": 19,
+      "text": "Action    = \"kms:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/eks/main.tf",
+      "line": 28,
+      "text": "target_key_id = aws_kms_key.eks.key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/eks/main.tf",
+      "line": 47,
+      "text": "# [P-C2] 커스텀 KMS CMK로 Secret 암호화 (alias/fin-eks-cmk)"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/eks/main.tf",
+      "line": 50,
+      "text": "provider_key_arn = aws_kms_key.eks.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/eks/variables.tf",
+      "line": 38,
+      "text": "# KMS 시크릿 암호화 기능 활성화 변수 추가"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/eks/variables.tf",
+      "line": 41,
+      "text": "description = \"EKS Secret 암호화를 위한 KMS CMK 활성화 여부\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/iam/main.tf",
+      "line": 83,
+      "text": "\"kms:*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/iam/main.tf",
+      "line": 193,
+      "text": "\"kms:Describe*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/iam/main.tf",
+      "line": 194,
+      "text": "\"kms:Get*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/iam/main.tf",
+      "line": 195,
+      "text": "\"kms:List*\","
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 5,
+      "text": "# KMS CMK — PKI 관련 S3 버킷 암호화"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 7,
+      "text": "resource \"aws_kms_key\" \"pki\" {"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 8,
+      "text": "description             = \"KMS CMK for PKI CRL S3 bucket (fin-${var.env_name}-pki)\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 19,
+      "text": "Action    = \"kms:*\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 26,
+      "text": "Action    = [\"kms:GenerateDataKey\", \"kms:Decrypt\"]"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 38,
+      "text": "Action    = [\"kms:GenerateDataKey\", \"kms:Decrypt\"]"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 58,
+      "text": "target_key_id = aws_kms_key.pki.key_id"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 90,
+      "text": "sse_algorithm     = \"aws:kms\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 91,
+      "text": "kms_master_key_id = aws_kms_key.pki.arn"
+    },
+    {
+      "algorithm": "RSA-2048+",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 155,
+      "text": "# RSA 4096 / SHA-512 로 최상위 신뢰 보장."
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 155,
+      "text": "# RSA 4096 / SHA-512 로 최상위 신뢰 보장."
+    },
+    {
+      "algorithm": "RSA-2048+",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 161,
+      "text": "key_algorithm     = \"RSA_4096\""
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 162,
+      "text": "signing_algorithm = \"SHA512WITHRSA\""
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 199,
+      "text": "signing_algorithm           = \"SHA512WITHRSA\""
+    },
+    {
+      "algorithm": "RSA-2048+",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 220,
+      "text": "# RSA 2048 / SHA-256 — 엔드포인트 인증서 발급에 적합한 키 크기."
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 220,
+      "text": "# RSA 2048 / SHA-256 — 엔드포인트 인증서 발급에 적합한 키 크기."
+    },
+    {
+      "algorithm": "RSA-2048+",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 226,
+      "text": "key_algorithm     = \"RSA_2048\""
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 227,
+      "text": "signing_algorithm = \"SHA256WITHRSA\""
+    },
+    {
+      "algorithm": "SHA-256+",
+      "file": "terraform/stg/modules/pki/main.tf",
+      "line": 264,
+      "text": "signing_algorithm           = \"SHA256WITHRSA\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/pki/outputs.tf",
+      "line": 43,
+      "text": "description = \"PKI KMS CMK ARN\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/pki/outputs.tf",
+      "line": 44,
+      "text": "value       = aws_kms_key.pki.arn"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/security/main.tf",
+      "line": 59,
+      "text": "description = \"HTTPS to AWS APIs (ECR, Secrets Manager, KMS, ACM PCA)\""
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/security/main.tf",
+      "line": 100,
+      "text": "# [CA-06] egress allowlist — AWS 관리형 API(CloudWatch, KMS)만 허용"
+    },
+    {
+      "algorithm": "KMS",
+      "file": "terraform/stg/modules/security/main.tf",
+      "line": 102,
+      "text": "description = \"HTTPS to AWS APIs (CloudWatch Logs, KMS)\""
+    }
+  ],
+  "decision": "PASS",
+  "replacement_plan": {
+    "MD5": "Replace with SHA-256 for non-secret integrity checks or HMAC-SHA256 when authenticity is required.",
+    "SHA-1": "Replace with SHA-256/SHA-384/SHA-512. For certificates, use SHA256WITHRSA or stronger.",
+    "DES/3DES/RC4": "Replace with AES-256-GCM for symmetric encryption and TLS 1.2/1.3 approved cipher suites."
+  },
+  "approved_target_algorithms": [
+    "AES-256-GCM for application data encryption",
+    "AWS KMS SYMMETRIC_DEFAULT for envelope encryption and key lifecycle",
+    "RSA-2048 or RSA-4096 with SHA-256/SHA-512 for PKI",
+    "TLS 1.2/1.3 policies for in-transit encryption"
+  ]
+}

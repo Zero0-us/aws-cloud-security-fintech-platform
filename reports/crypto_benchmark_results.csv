@@ -1,0 +1,6 @@
+name,iterations,avg_ms,p95_ms,ops_per_sec,cpu_sec
+before_md5_digest_legacy,5000,0.002214,0.002200,451728.26,0.015625
+before_sha1_digest_legacy,5000,0.001512,0.001600,661400.71,0.000000
+after_hmac_sha256_weak_secret,5000,0.004083,0.006800,244926.43,0.015625
+after_hmac_sha256_strong_32byte_secret,5000,0.004150,0.006900,240970.84,0.031250
+after_aes_256_gcm_encrypt_decrypt,5000,0.004498,0.006800,222327.81,0.015625

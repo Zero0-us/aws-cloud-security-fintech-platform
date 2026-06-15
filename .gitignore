@@ -24,3 +24,6 @@ crash.log
 
 # OS specific files
 .DS_Store
+/secrets/
+*.b64
+/reports/*.tmp
