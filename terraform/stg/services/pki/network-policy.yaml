@@ -1,0 +1,110 @@
+# ============================================================
+# NetworkPolicy — mTLS 트래픽 제어
+# ============================================================
+# cert-manager는 인증서 발급만 담당하고 트래픽 강제는 불가.
+# NetworkPolicy로 "인증서를 가진 Pod만 통신 가능" 구조를 구현:
+#   - default 네임스페이스 기본 차단 (deny-all)
+#   - vuln-bank → 허용 출처를 레이블로 명시적 지정
+#   - cert-manager 네임스페이스 → 인증서 갱신 트래픽 허용
+#
+# 적용 명령:
+#   kubectl apply -f network-policy.yaml
+# 정책 확인:
+#   kubectl get networkpolicy -n default
+# ============================================================
+
+# ── 1. default 네임스페이스 기본 차단 ───────────────────────
+# 명시적으로 허용되지 않은 모든 인그레스/이그레스 차단.
+# 이후 정책들이 필요한 트래픽만 선택적으로 열어준다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: default
+spec:
+  podSelector: {}  # 네임스페이스 내 모든 Pod 대상
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+# ── 2. vuln-bank 인그레스 허용 ──────────────────────────────
+# mtls-enabled=true 레이블을 가진 Pod만 vuln-bank에 접근 가능.
+# 인증서를 마운트해 TLS 통신하는 Pod에만 해당 레이블을 부여한다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vuln-bank-allow-mtls-ingress
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: vuln-bank
+  policyTypes:
+    - Ingress
+  ingress:
+    # mTLS 클라이언트 Pod → vuln-bank 애플리케이션 포트
+    - from:
+        - podSelector:
+            matchLabels:
+              mtls-enabled: "true"
+      ports:
+        - protocol: TCP
+          port: 5000
+    # ALB → vuln-bank (인그레스 컨트롤러에서 오는 외부 트래픽)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 5000
+
+---
+# ── 3. vuln-bank 이그레스 허용 ──────────────────────────────
+# vuln-bank Pod의 아웃바운드 트래픽 허용 범위 명시.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vuln-bank-allow-egress
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: vuln-bank
+  policyTypes:
+    - Egress
+  egress:
+    # RDS (PostgreSQL 5432) — DB 서브넷은 VPC 내부 통신
+    - ports:
+        - protocol: TCP
+          port: 5432
+    # DNS 조회 (CoreDNS)
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # AWS API (인증서 갱신 시 cert-manager → AWS PCA 호출)
+    - ports:
+        - protocol: TCP
+          port: 443
+
+---
+# ── 4. cert-manager → default 네임스페이스 ──────────────────
+# cert-manager 컨트롤러가 Certificate Secret을 관리하기 위해
+# default 네임스페이스 Pod에 접근하는 것을 허용.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cert-manager-ingress
+  namespace: default
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cert-manager
