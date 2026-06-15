@@ -43,7 +43,8 @@ resource "aws_db_instance" "this" {
   parameter_group_name   = aws_db_parameter_group.this.name
 
   publicly_accessible = false
-  skip_final_snapshot = true
+  skip_final_snapshot = false
+  deletion_protection = true
 
   storage_encrypted = true
   kms_key_id        = aws_kms_key.rds.arn
