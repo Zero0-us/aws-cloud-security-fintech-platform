@@ -58,58 +58,10 @@ locals {
   }
 }
 
-# [보안] CloudWatch Log Group 암호화용 KMS CMK (Dev 전 Log Group 공통)
-# CloudTrail · VPC Flow Logs · WAF 세 Log Group에 동일하게 적용
-resource "aws_kms_key" "cloudwatch" {
-  description             = "KMS key for CloudWatch Logs encryption (dev)"
-  deletion_window_in_days = 7
-  enable_key_rotation     = true
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid       = "EnableIAMRootPermissions"
-        Effect    = "Allow"
-        Principal = { AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root" }
-        Action    = "kms:*"
-        Resource  = "*"
-      },
-      {
-        Sid    = "AllowCloudWatchLogsToUseKey"
-        Effect = "Allow"
-        Principal = {
-          Service = "logs.${var.region}.amazonaws.com"
-        }
-        Action = [
-          "kms:Encrypt",
-          "kms:Decrypt",
-          "kms:ReEncrypt*",
-          "kms:GenerateDataKey*",
-          "kms:DescribeKey"
-        ]
-        Resource  = "*"
-        Condition = {
-          ArnLike = {
-            "kms:EncryptionContext:aws:logs:arn" = "arn:aws:logs:${var.region}:${data.aws_caller_identity.current.account_id}:*"
-          }
-        }
-      }
-    ]
-  })
-
-  tags = merge(local.audit_tags, { Name = "fin-dev-cloudwatch-cmk" })
-}
-
-resource "aws_kms_alias" "cloudwatch" {
-  name          = "alias/fin-dev-cloudwatch-cmk"
-  target_key_id = aws_kms_key.cloudwatch.key_id
-}
 
 resource "aws_cloudwatch_log_group" "cloudtrail" {
   name              = "/aws/cloudtrail/${local.dev_cloudtrail_name}"
   retention_in_days = var.audit_log_retention_days
-  kms_key_id        = aws_kms_key.cloudwatch.arn
   tags              = local.audit_tags
 }
 
@@ -175,7 +127,6 @@ resource "aws_cloudtrail" "dev" {
 resource "aws_cloudwatch_log_group" "vpc_flow_logs" {
   name              = local.dev_vpc_flow_log_group
   retention_in_days = var.audit_log_retention_days
-  kms_key_id        = aws_kms_key.cloudwatch.arn
   tags              = local.audit_tags
 }
 
@@ -340,7 +291,6 @@ resource "aws_config_config_rule" "managed" {
 resource "aws_cloudwatch_log_group" "waf" {
   name              = local.dev_waf_log_group
   retention_in_days = var.audit_log_retention_days
-  kms_key_id        = aws_kms_key.cloudwatch.arn
   tags              = local.audit_tags
 }
 
