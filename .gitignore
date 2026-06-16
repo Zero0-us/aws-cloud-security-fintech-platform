@@ -4,6 +4,7 @@
 *.tfstate.backup
 *.tfplan
 tfplan
+tfplan*.bin
 .terraform.lock.hcl
 
 # 민감 정보

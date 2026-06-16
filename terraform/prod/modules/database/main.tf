@@ -31,10 +31,27 @@ resource "aws_db_instance" "this" {
   kms_key_id        = aws_kms_key.rds.arn
 
   enabled_cloudwatch_logs_exports = ["postgresql", "upgrade"]
+  parameter_group_name            = aws_db_parameter_group.this.name
 
   tags = {
     Name    = "fin-${var.env_name}-db"
     Service = "vuln-bank"
     Engine  = "postgresql"
+  }
+}
+
+resource "aws_db_parameter_group" "this" {
+  name        = "fin-${var.env_name}-pg16"
+  family      = "postgres16"
+  description = "fin-${var.env_name} PostgreSQL 16 parameter group"
+
+  parameter {
+    name         = "password_encryption"
+    value        = "scram-sha-256"
+    apply_method = "pending-reboot"
+  }
+
+  tags = {
+    Name = "fin-${var.env_name}-pg16"
   }
 }

@@ -313,6 +313,13 @@ resource "aws_iam_user_group_membership" "this" {
   ]
 }
 
+resource "aws_iam_virtual_mfa_device" "this" {
+  for_each = aws_iam_user.this
+
+  virtual_mfa_device_name = each.key
+  tags                    = local.common_tags
+}
+
 resource "aws_iam_account_password_policy" "this" {
   minimum_password_length        = 12
   require_lowercase_characters   = true

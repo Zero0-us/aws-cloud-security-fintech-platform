@@ -4,7 +4,7 @@ locals {
   # OIDC Issuer에서 "https://" 제거 — IRSA trust policy 조건 키 생성에 사용
   oidc_issuer = replace(var.cluster_oidc_issuer_url, "https://", "")
 
-  cert_manager_sa    = "cert-manager"
+  cert_manager_sa     = "cert-manager"
   privateca_issuer_sa = "aws-privateca-issuer"
   namespace           = "cert-manager"
 }
