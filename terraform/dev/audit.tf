@@ -58,6 +58,7 @@ locals {
   }
 }
 
+
 resource "aws_cloudwatch_log_group" "cloudtrail" {
   name              = "/aws/cloudtrail/${local.dev_cloudtrail_name}"
   retention_in_days = var.audit_log_retention_days

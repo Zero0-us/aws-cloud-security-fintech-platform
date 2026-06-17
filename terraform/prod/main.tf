@@ -34,7 +34,8 @@ module "prod_eks" {
   vpc_id          = module.prod_vpc.vpc_id
   private_subnets = module.prod_vpc.private_subnet_ids
 
-  access_entries = var.eks_access_entries
+  access_entries      = var.eks_access_entries
+  public_access_cidrs = var.eks_public_access_cidrs
 
   depends_on = [module.prod_vpc]
 }
@@ -83,4 +84,27 @@ module "prod_log_export_role" {
   env_name             = var.env_name
   soc_account_id       = var.soc_account_id
   soc_lambda_role_name = var.soc_lambda_role_name
+}
+
+# ============================================================
+# PKI — AWS Private CA (Root CA → Intermediate CA)
+# ============================================================
+module "prod_pki" {
+  source   = "./modules/pki"
+  env_name = var.env_name
+}
+
+# ============================================================
+# cert-manager + aws-privateca-issuer + AWSPCAClusterIssuer
+# ============================================================
+module "prod_cert_manager" {
+  source = "./modules/cert-manager"
+
+  env_name                = var.env_name
+  cluster_name            = module.prod_eks.cluster_name
+  oidc_provider_arn       = module.prod_eks.oidc_provider_arn
+  cluster_oidc_issuer_url = module.prod_eks.cluster_oidc_issuer_url
+  intermediate_ca_arn     = module.prod_pki.intermediate_ca_arn
+
+  depends_on = [module.prod_eks, module.prod_pki]
 }

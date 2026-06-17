@@ -18,6 +18,26 @@ resource "aws_kms_key" "eks" {
         Principal = { AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root" }
         Action    = "kms:*"
         Resource  = "*"
+      },
+      {
+        Sid    = "AllowCloudWatchLogs"
+        Effect = "Allow"
+        Principal = {
+          Service = "logs.${data.aws_region.current.name}.amazonaws.com"
+        }
+        Action = [
+          "kms:Encrypt*",
+          "kms:Decrypt*",
+          "kms:ReEncrypt*",
+          "kms:GenerateDataKey*",
+          "kms:Describe*"
+        ]
+        Resource  = "*"
+        Condition = {
+          ArnLike = {
+            "kms:EncryptionContext:aws:logs:arn" = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:*"
+          }
+        }
       }
     ]
   })
@@ -29,6 +49,7 @@ resource "aws_kms_alias" "eks" {
 }
 
 data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
 
 # [1] EKS 클러스터 및 노드 그룹 설정 블록
 module "eks" {
@@ -41,8 +62,10 @@ module "eks" {
   vpc_id     = var.vpc_id
   subnet_ids = var.private_subnets
 
-  cluster_endpoint_public_access  = true
-  cluster_endpoint_private_access = true
+  cluster_endpoint_public_access       = true
+  cluster_endpoint_private_access      = true
+  cluster_endpoint_public_access_cidrs = var.public_access_cidrs
+
 
   # [P-C2] 커스텀 KMS CMK로 Secret 암호화 (alias/fin-eks-cmk)
   create_kms_key = false
@@ -53,6 +76,9 @@ module "eks" {
 
   # [P-C3] EKS Control Plane 로깅 전체 활성화
   cluster_enabled_log_types = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
+
+# [KM-03] CloudWatch Log Group KMS 암호화
+  cloudwatch_log_group_kms_key_id = aws_kms_key.eks.arn
 
   enable_cluster_creator_admin_permissions = true
 

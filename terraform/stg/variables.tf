@@ -64,6 +64,12 @@ variable "eks_access_entries" {
   default     = {}
 }
 
+variable "eks_public_access_cidrs" {
+  description = "EKS API 서버 퍼블릭 엔드포인트 접근 허용 CIDR. 배포 담당자 IP로 제한 (PG-05)"
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}
+
 variable "active_ingress_alb_name" {
   description = "Physical ALB name created by Kubernetes Ingress. Leave empty before the Ingress exists."
   type        = string

@@ -63,3 +63,8 @@ variable "access_entries" {
   type        = any
   default     = {}
 }
+
+variable "public_access_cidrs" {
+  description = "EKS API 서버 퍼블릭 엔드포인트 접근 허용 CIDR 목록. 배포/운영 담당자 IP로 제한 (PG-05)"
+  type        = list(string)
+}

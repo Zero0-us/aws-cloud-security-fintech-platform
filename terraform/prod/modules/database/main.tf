@@ -23,15 +23,16 @@ resource "aws_db_instance" "this" {
   multi_az               = var.is_prod_deployment
   db_subnet_group_name   = aws_db_subnet_group.this.name
   vpc_security_group_ids = [var.db_sg_id]
+  parameter_group_name   = aws_db_parameter_group.this.name
 
   publicly_accessible = false
-  skip_final_snapshot = true
+  skip_final_snapshot = false
+  deletion_protection = true
 
   storage_encrypted = true
   kms_key_id        = aws_kms_key.rds.arn
 
   enabled_cloudwatch_logs_exports = ["postgresql", "upgrade"]
-  parameter_group_name            = aws_db_parameter_group.this.name
 
   tags = {
     Name    = "fin-${var.env_name}-db"
@@ -44,6 +45,12 @@ resource "aws_db_parameter_group" "this" {
   name        = "fin-${var.env_name}-pg16"
   family      = "postgres16"
   description = "fin-${var.env_name} PostgreSQL 16 parameter group"
+
+  parameter {
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "immediate"
+  }
 
   parameter {
     name         = "password_encryption"

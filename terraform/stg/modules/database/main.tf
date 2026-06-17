@@ -7,6 +7,23 @@ resource "aws_db_subnet_group" "this" {
   }
 }
 
+# [보안] SSL 강제 적용 파라미터 그룹
+resource "aws_db_parameter_group" "this" {
+  name        = "fin-${var.env_name}-pg16-ssl"
+  family      = "postgres16"
+  description = "fin-${var.env_name} PostgreSQL 16 — SSL enforced"
+
+  parameter {
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "immediate"
+  }
+
+  tags = {
+    Name = "fin-${var.env_name}-pg16-ssl"
+  }
+}
+
 resource "aws_db_instance" "this" {
   identifier        = "fin-${var.env_name}-db"
   allocated_storage = 20
@@ -23,9 +40,11 @@ resource "aws_db_instance" "this" {
   multi_az               = var.is_prod_deployment
   db_subnet_group_name   = aws_db_subnet_group.this.name
   vpc_security_group_ids = [var.db_sg_id]
+  parameter_group_name   = aws_db_parameter_group.this.name
 
   publicly_accessible = false
-  skip_final_snapshot = true
+  skip_final_snapshot = false
+  deletion_protection = true
 
   storage_encrypted = true
   kms_key_id        = aws_kms_key.rds.arn
