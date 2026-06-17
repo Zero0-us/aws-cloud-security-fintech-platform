@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "Vulnerable Bank API",
-    "description": "API documentation for the banking application",
+    "description": "API documentation for the deliberately vulnerable banking application",
     "version": "1.0.0",
     "contact": {
       "name": "Vulnerable Bank Support",
@@ -50,11 +50,11 @@
     },
     {
       "name": "ai-agent",
-      "description": "AI Customer Support Agent"
+      "description": "AI Customer Support Agent (Intentionally Vulnerable)"
     },
     {
       "name": "internal",
-      "description": "Internal-only endpoints"
+      "description": "Internal-only endpoints for SSRF demonstration"
     }
   ],
   "paths": {
@@ -62,7 +62,7 @@
       "post": {
         "tags": ["authentication"],
         "summary": "Register a new user",
-        "description": "Create a new user account.",
+        "description": "Create a new user account. Vulnerable to BOPLA.",
         "requestBody": {
           "required": true,
           "content": {
@@ -98,8 +98,9 @@
                     "message": {
                       "type": "string"
                     },
-                    "user": {
-                      "type": "object"
+                    "debug_data": {
+                      "type": "object",
+                      "description": "Sensitive data exposed (vulnerability)"
                     }
                   }
                 }
@@ -113,7 +114,7 @@
       "post": {
         "tags": ["authentication"],
         "summary": "Log in to the application",
-        "description": "Authenticate user and receive JWT token.",
+        "description": "Authenticate user and receive JWT token. Vulnerable to SQL injection.",
         "requestBody": {
           "required": true,
           "content": {
@@ -202,6 +203,10 @@
                     },
                     "message": {
                       "type": "string"
+                    },
+                    "debug_info": {
+                      "type": "object",
+                      "description": "v1: Contains extensive sensitive information including PIN. v2: Less sensitive information, PIN not exposed."
                     }
                   }
                 }
@@ -268,6 +273,10 @@
                     },
                     "message": {
                       "type": "string"
+                    },
+                    "debug_info": {
+                      "type": "object",
+                      "description": "v1: Contains extensive debug information including used PIN. v2: Not present."
                     }
                   }
                 }
@@ -284,7 +293,7 @@
       "get": {
         "tags": ["transactions"],
         "summary": "Get transaction history",
-        "description": "View transaction history for an authorized account.",
+        "description": "View transaction history for any account. Vulnerable to BOLA.",
         "parameters": [
           {
             "name": "account_number",
@@ -338,7 +347,7 @@
       "post": {
         "tags": ["transactions"],
         "summary": "Transfer money",
-        "description": "Transfer money between accounts.",
+        "description": "Transfer money between accounts. Vulnerable to race conditions.",
         "security": [
           {
             "BearerAuth": []
@@ -408,8 +417,8 @@
     "/upload_profile_picture_url": {
       "post": {
         "tags": ["users"],
-        "summary": "Upload profile picture by URL",
-        "description": "Fetches a public image URL, validates the downloaded image, and saves it as the profile picture.",
+        "summary": "Upload profile picture by URL (Intentionally Vulnerable)",
+        "description": "Fetches an image from a user-provided URL and saves it as the profile picture. Vulnerable to SSRF and unsafe download behaviors (no allowlist, follows redirects, SSL verify disabled, no content-type/size validation).",
         "security": [
           {
             "BearerAuth": []
@@ -445,8 +454,8 @@
     "/internal/secret": {
       "get": {
         "tags": ["internal"],
-        "summary": "Internal status",
-        "description": "Internal endpoint restricted to loopback requests.",
+        "summary": "Internal secrets (SSRF demo)",
+        "description": "Returns sensitive application secrets and environment previews. Intended to be reachable only from loopback; fetch via SSRF using the URL-import endpoint.",
         "responses": {
           "200": {"description": "Secrets returned"},
           "403": {"description": "Forbidden (non-loopback)"}
@@ -456,8 +465,8 @@
     "/internal/config.json": {
       "get": {
         "tags": ["internal"],
-        "summary": "Internal config",
-        "description": "Returns app configuration JSON for loopback requests.",
+        "summary": "Internal config (SSRF demo)",
+        "description": "Returns app configuration JSON. Intended for SSRF demonstrations.",
         "responses": {
           "200": {"description": "Config returned"},
           "403": {"description": "Forbidden (non-loopback)"}
@@ -495,11 +504,11 @@
         }
       }
     },
-    "/sup3r_s3cr3t_admin": {
+    "/admin": {
       "get": {
         "tags": ["admin"],
         "summary": "Admin panel",
-        "description": "Hidden admin panel. Security through obscurity.",
+        "description": "Admin panel. Requires a valid admin JWT.",
         "security": [
           {
             "BearerAuth": []
@@ -587,7 +596,7 @@
       "get": {
         "tags": ["transactions"],
         "summary": "Check account balance",
-        "description": "Check balance for an authorized account.",
+        "description": "Check balance of any account. Vulnerable to BOLA.",
         "parameters": [
           {
             "name": "account_number",
@@ -627,7 +636,7 @@
       "get": {
         "tags": ["transactions"],
         "summary": "Get transactions API",
-        "description": "Get transactions for an authorized account.",
+        "description": "Get transactions for a specific account. Vulnerable to SQL injection.",
         "security": [
           {
             "BearerAuth": []
@@ -738,7 +747,7 @@
       "post": {
         "tags": ["virtual-cards"],
         "summary": "Create a new virtual card",
-        "description": "Create a new virtual card with specified limit and type.",
+        "description": "Create a new virtual card with specified limit and type. Vulnerable to multiple security issues.",
         "security": [
           {
             "BearerAuth": []
@@ -795,7 +804,7 @@
       "get": {
         "tags": ["virtual-cards"],
         "summary": "Get user's virtual cards",
-        "description": "Retrieve virtual cards for the authenticated user.",
+        "description": "Retrieve all virtual cards for the authenticated user. Vulnerable to information disclosure.",
         "security": [
           {
             "BearerAuth": []
@@ -844,7 +853,7 @@
       "post": {
         "tags": ["virtual-cards"],
         "summary": "Toggle card freeze status",
-        "description": "Toggle freeze/unfreeze status of an owned virtual card.",
+        "description": "Toggle freeze/unfreeze status of a virtual card. Vulnerable to BOLA.",
         "security": [
           {
             "BearerAuth": []
@@ -871,7 +880,7 @@
       "get": {
         "tags": ["virtual-cards"],
         "summary": "Get card transactions",
-        "description": "Retrieve transaction history for an owned virtual card.",
+        "description": "Retrieve transaction history for a virtual card. Vulnerable to BOLA and SQL injection.",
         "security": [
           {
             "BearerAuth": []
@@ -898,7 +907,7 @@
       "post": {
         "tags": ["virtual-cards"],
         "summary": "Update card limit",
-        "description": "Update the spending limit of an owned virtual card.",
+        "description": "Update the spending limit of a virtual card. Vulnerable to BOLA.",
         "security": [
           {
             "BearerAuth": []
@@ -981,7 +990,7 @@
       "get": {
         "tags": ["bill-payments"],
         "summary": "Get billers by category",
-        "description": "Retrieve billers for a specific category.",
+        "description": "Retrieve billers for a specific category. Vulnerable to SQL injection.",
         "parameters": [
           {
             "name": "category_id",
@@ -1135,7 +1144,7 @@
       "get": {
         "tags": ["bill-payments"],
         "summary": "Get payment history",
-        "description": "Retrieve user's bill payment history.",
+        "description": "Retrieve user's bill payment history. Vulnerable to SQL injection and information disclosure.",
         "security": [
           {
             "BearerAuth": []
@@ -1222,7 +1231,7 @@
                   "message": {
                     "type": "string",
                     "example": "What is my account balance?",
-                    "description": "Message to send to the AI agent."
+                    "description": "Message to send to the AI agent. Vulnerable to prompt injection attacks."
                   }
                 },
                 "required": ["message"]
@@ -1481,7 +1490,7 @@
             "description": "Merchant registered"
           },
           "500": {
-            "description": "Registration error"
+            "description": "Registration error with detailed debug output"
           }
         }
       }
@@ -1510,7 +1519,7 @@
             "description": "Login successful. Response includes merchant JWT and API key."
           },
           "401": {
-            "description": "Invalid credentials"
+            "description": "Invalid credentials with debug query exposure"
           }
         }
       }
@@ -1567,7 +1576,7 @@
             "description": "Payment approved"
           },
           "400": {
-            "description": "Payment declined."
+            "description": "Payment declined with detailed failure reason such as invalid_cvv, card_frozen, inactive_card, or insufficient_card_balance."
           },
           "401": {
             "description": "Missing or invalid merchant credentials"
@@ -1655,13 +1664,13 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT",
-        "description": "JWT bearer token"
+        "description": "Vulnerable JWT implementation"
       },
       "MerchantApiKey": {
         "type": "apiKey",
         "in": "header",
         "name": "X-Merchant-Api-Key",
-        "description": "Merchant API key"
+        "description": "Merchant API key returned by merchant registration/login"
       }
     }
   }

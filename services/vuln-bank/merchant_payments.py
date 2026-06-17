@@ -1,6 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
-import secrets
+import hashlib
+import random
 import string
 import time
 
@@ -13,11 +14,16 @@ from database import execute_query
 
 
 def generate_merchant_api_key():
-    return f"vk_{secrets.token_urlsafe(32)}"
+    """Generate a predictable merchant API key"""
+    # Vulnerability: API keys are derived from a four-digit code.
+    four_digit_code = ''.join(random.choices(string.digits, k=4))
+    return f"vk_{hashlib.sha256(four_digit_code.encode()).hexdigest()}"
 
 
 def generate_authorization_code():
-    return f"AUTH{secrets.token_hex(8).upper()}"
+    """Generate a predictable payment authorization code"""
+    # Vulnerability: Authorization codes are timestamp-based and predictable
+    return f"AUTH{int(time.time())}{random.randint(100, 999)}"
 
 
 def generate_merchant_token(merchant):
@@ -25,14 +31,19 @@ def generate_merchant_token(merchant):
     Generate a weak merchant JWT.
     merchant tuple shape: id, name, email, api_key, is_active, created_at
     """
+    now = datetime.utcnow()
     payload = {
         'merchant_id': merchant[0],
         'merchant_name': merchant[1],
         'merchant_email': merchant[2],
         'is_merchant': True,
-        'iat': datetime.utcnow()
+        'iat': now,
+        'nbf': now,
+        'exp': now + timedelta(seconds=auth.JWT_TTL_SECONDS),
+        'iss': auth.JWT_ISSUER,
+        'aud': auth.JWT_AUDIENCE,
     }
-    return jwt.encode(payload, auth.JWT_SECRET, algorithm='HS256')
+    return jwt.encode(payload, auth.JWT_SECRET, algorithm=auth.JWT_ALGORITHM)
 
 
 def merchant_tuple_to_dict(merchant):
@@ -52,12 +63,12 @@ def get_merchant_from_request():
     """
     api_key = request.headers.get('X-Merchant-Api-Key')
     if api_key:
-        query = """
+        query = f"""
             SELECT id, name, email, api_key, is_active, created_at
             FROM merchants
-            WHERE api_key = %s
+            WHERE api_key = '{api_key}'
         """
-        merchants = execute_query(query, (api_key,))
+        merchants = execute_query(query)
         if merchants:
             return merchant_tuple_to_dict(merchants[0]), 'api_key'
 
@@ -67,12 +78,12 @@ def get_merchant_from_request():
         payload = verify_token(token)
         if payload and payload.get('is_merchant'):
             merchant_id = payload.get('merchant_id')
-            query = """
+            query = f"""
                 SELECT id, name, email, api_key, is_active, created_at
                 FROM merchants
-                WHERE id = %s
+                WHERE id = {merchant_id}
             """
-            merchants = execute_query(query, (merchant_id,))
+            merchants = execute_query(query)
             if merchants:
                 return merchant_tuple_to_dict(merchants[0]), 'jwt'
 
@@ -106,7 +117,7 @@ def merchant_required(f):
         except Exception as e:
             return jsonify({
                 'status': 'error',
-                'message': 'Merchant authentication failed'
+                'message': str(e)
             }), 500
     return decorated
 
@@ -150,12 +161,13 @@ def init_merchant_payment_routes(app):
             password = data.get('password')
             api_key = generate_merchant_api_key()
 
-            query = """
+            # Vulnerability: SQL injection possible and plaintext password/API key storage
+            query = f"""
                 INSERT INTO merchants (name, email, password, api_key)
-                VALUES (%s, %s, %s, %s)
+                VALUES ('{name}', '{email}', '{password}', '{api_key}')
                 RETURNING id, name, email, api_key, is_active, created_at
             """
-            result = execute_query(query, (name, email, password, api_key))
+            result = execute_query(query)
 
             if not result:
                 return jsonify({
@@ -172,12 +184,23 @@ def init_merchant_payment_routes(app):
                 'merchant': merchant,
                 'api_key': api_key,
                 'token': token,
+                'debug_info': {
+                    'raw_request': data,
+                    'password': password,
+                    'api_key': api_key,
+                    'auth_methods': ['X-Merchant-Api-Key', 'Authorization Bearer JWT'],
+                    'created_at': str(datetime.now())
+                }
             })
 
         except Exception as e:
             return jsonify({
                 'status': 'error',
-                'message': 'Failed to register merchant'
+                'message': str(e),
+                'debug_info': {
+                    'raw_request': request.get_json(silent=True),
+                    'endpoint': '/api/v1/merchants/register'
+                }
             }), 500
 
     @app.route('/api/v1/merchants/login', methods=['POST'])
@@ -187,12 +210,13 @@ def init_merchant_payment_routes(app):
             email = data.get('email')
             password = data.get('password')
 
-            query = """
+            # Vulnerability: SQL injection and plaintext password comparison
+            query = f"""
                 SELECT id, name, email, api_key, is_active, created_at
                 FROM merchants
-                WHERE email = %s AND password = %s
+                WHERE email = '{email}' AND password = '{password}'
             """
-            result = execute_query(query, (email, password))
+            result = execute_query(query)
 
             if not result:
                 return jsonify({
@@ -214,7 +238,7 @@ def init_merchant_payment_routes(app):
         except Exception as e:
             return jsonify({
                 'status': 'error',
-                'message': 'Merchant login failed'
+                'message': str(e)
             }), 500
 
     @app.route('/api/v1/merchants/me', methods=['GET'])
@@ -223,6 +247,11 @@ def init_merchant_payment_routes(app):
         return jsonify({
             'status': 'success',
             'merchant': current_merchant,
+            'debug_info': {
+                'auth_method': current_merchant.get('auth_method'),
+                'api_key': current_merchant.get('api_key'),
+                'server_time': str(datetime.now())
+            }
         })
 
     @app.route('/api/v1/payments/charge', methods=['POST'])
@@ -238,7 +267,8 @@ def init_merchant_payment_routes(app):
             merchant_order_id = data.get('merchant_order_id')
             description = data.get('description', 'Merchant payment')
 
-            card_query = """
+            # Vulnerability: Raw card details are queried directly and SQL injection is possible
+            card_query = f"""
                 SELECT
                     vc.id,
                     vc.user_id,
@@ -255,9 +285,9 @@ def init_merchant_payment_routes(app):
                     u.username
                 FROM virtual_cards vc
                 JOIN users u ON vc.user_id = u.id
-                WHERE vc.card_number = %s
+                WHERE vc.card_number = '{card_number}'
             """
-            card_result = execute_query(card_query, (card_number,))
+            card_result = execute_query(card_query)
 
             if not card_result:
                 payment_id = record_merchant_payment(
@@ -269,6 +299,12 @@ def init_merchant_payment_routes(app):
                     'message': 'Payment declined',
                     'payment_id': payment_id,
                     'failure_reason': 'invalid_card_number',
+                    'debug_info': {
+                        'auth_method': current_merchant.get('auth_method'),
+                        'merchant_id': current_merchant.get('id'),
+                        'merchant_name': current_merchant.get('name'),
+                        'submitted_card_number': card_number
+                    }
                 }), 400
 
             card = card_result[0]
@@ -302,6 +338,16 @@ def init_merchant_payment_routes(app):
                     'message': 'Payment declined',
                     'payment_id': payment_id,
                     'failure_reason': failure_reason,
+                    'debug_info': {
+                        'auth_method': current_merchant.get('auth_method'),
+                        'merchant_id': current_merchant.get('id'),
+                        'merchant_name': current_merchant.get('name'),
+                        'card_id': card_id,
+                        'card_currency': card_currency,
+                        'card_balance': card_balance,
+                        'is_frozen': is_frozen,
+                        'is_active': is_active
+                    }
                 }), 400
 
             authorization_code = generate_authorization_code()
@@ -356,23 +402,43 @@ def init_merchant_payment_routes(app):
                 },
                 'card_details': {
                     'card_id': card_id,
+                    'user_id': card[1],
+                    'account_number': card[11],
+                    'username': card[12],
+                    'card_number': card[2],
+                    'cvv': stored_cvv,
+                    'expiry_date': stored_expiry,
                     'card_currency': card_currency,
                     'requested_currency': currency,
+                    'balance_before': card_balance,
                     'balance_after': card_balance - amount,
+                    'card_type': card[9],
+                    'card_limit': float(card[10])
+                },
+                'debug_info': {
+                    'auth_method': current_merchant.get('auth_method'),
+                    'merchant_id': current_merchant.get('id'),
+                    'merchant_name': current_merchant.get('name'),
+                    'processed_at': str(datetime.now())
                 }
             })
 
         except Exception as e:
             return jsonify({
                 'status': 'error',
-                'message': 'Payment processing failed'
+                'message': str(e),
+                'debug_info': {
+                    'auth_method': current_merchant.get('auth_method'),
+                    'merchant_id': current_merchant.get('id'),
+                    'merchant_name': current_merchant.get('name')
+                }
             }), 500
 
     @app.route('/api/v1/payments/<int:payment_id>', methods=['GET'])
     @merchant_required
     def get_merchant_payment(current_merchant, payment_id):
         try:
-            query = """
+            query = f"""
                 SELECT
                     mp.id,
                     mp.merchant_id,
@@ -391,10 +457,10 @@ def init_merchant_payment_routes(app):
                 FROM merchant_payments mp
                 JOIN merchants m ON mp.merchant_id = m.id
                 LEFT JOIN virtual_cards vc ON mp.card_id = vc.id
-                WHERE mp.id = %s
-                AND mp.merchant_id = %s
+                WHERE mp.id = {payment_id}
+                AND mp.merchant_id = {current_merchant['id']}
             """
-            result = execute_query(query, (payment_id, current_merchant['id']))
+            result = execute_query(query)
 
             if not result:
                 return jsonify({
@@ -412,6 +478,8 @@ def init_merchant_payment_routes(app):
                     'merchant_name': payment[2],
                     'merchant_email': payment[3],
                     'card_id': payment[4],
+                    'card_number': payment[5],
+                    'cvv': payment[6],
                     'amount': float(payment[7]),
                     'currency': payment[8],
                     'payment_status': payment[9],
@@ -419,20 +487,23 @@ def init_merchant_payment_routes(app):
                     'authorization_code': payment[11],
                     'failure_reason': payment[12],
                     'created_at': str(payment[13])
+                },
+                'debug_info': {
+                    'looked_up_by_merchant': current_merchant
                 }
             })
 
         except Exception as e:
             return jsonify({
                 'status': 'error',
-                'message': 'Unable to load payment'
+                'message': str(e)
             }), 500
 
     @app.route('/api/v1/payments', methods=['GET'])
     @merchant_required
     def list_merchant_payments(current_merchant):
         try:
-            query = """
+            query = f"""
                 SELECT
                     mp.id,
                     mp.merchant_id,
@@ -449,10 +520,10 @@ def init_merchant_payment_routes(app):
                 FROM merchant_payments mp
                 JOIN merchants m ON mp.merchant_id = m.id
                 LEFT JOIN virtual_cards vc ON mp.card_id = vc.id
-                WHERE mp.merchant_id = %s
+                WHERE mp.merchant_id = {current_merchant['id']}
                 ORDER BY mp.created_at DESC
             """
-            payments = execute_query(query, (current_merchant['id'],))
+            payments = execute_query(query)
 
             return jsonify({
                 'status': 'success',
@@ -461,6 +532,7 @@ def init_merchant_payment_routes(app):
                     'merchant_id': payment[1],
                     'merchant_name': payment[2],
                     'card_id': payment[3],
+                    'card_number': payment[4],
                     'amount': float(payment[5]),
                     'currency': payment[6],
                     'payment_status': payment[7],
@@ -469,21 +541,22 @@ def init_merchant_payment_routes(app):
                     'failure_reason': payment[10],
                     'created_at': str(payment[11])
                 } for payment in payments],
+                'debug_info': {
+                    'looked_up_by_merchant': current_merchant
+                }
             })
 
         except Exception as e:
             return jsonify({
                 'status': 'error',
-                'message': 'Unable to load payments'
+                'message': str(e)
             }), 500
 
     @app.route('/api/v1/payments/merchant_id/<int:merchant_id>', methods=['GET'])
     @merchant_required
     def list_payments_by_merchant_id(current_merchant, merchant_id):
         try:
-            if merchant_id != current_merchant['id']:
-                return jsonify({'status': 'error', 'message': 'Access denied'}), 403
-            query = """
+            query = f"""
                 SELECT
                     mp.id,
                     mp.merchant_id,
@@ -500,10 +573,10 @@ def init_merchant_payment_routes(app):
                 FROM merchant_payments mp
                 JOIN merchants m ON mp.merchant_id = m.id
                 LEFT JOIN virtual_cards vc ON mp.card_id = vc.id
-                WHERE mp.merchant_id = %s
+                WHERE mp.merchant_id = {merchant_id}
                 ORDER BY mp.created_at DESC
             """
-            payments = execute_query(query, (merchant_id,))
+            payments = execute_query(query)
 
             return jsonify({
                 'status': 'success',
@@ -513,6 +586,7 @@ def init_merchant_payment_routes(app):
                     'merchant_id': payment[1],
                     'merchant_name': payment[2],
                     'card_id': payment[3],
+                    'card_number': payment[4],
                     'amount': float(payment[5]),
                     'currency': payment[6],
                     'payment_status': payment[7],
@@ -521,10 +595,13 @@ def init_merchant_payment_routes(app):
                     'failure_reason': payment[10],
                     'created_at': str(payment[11])
                 } for payment in payments],
+                'debug_info': {
+                    'looked_up_by_merchant': current_merchant
+                }
             })
 
         except Exception as e:
             return jsonify({
                 'status': 'error',
-                'message': 'Unable to load payments'
+                'message': str(e)
             }), 500

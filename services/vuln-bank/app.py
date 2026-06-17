@@ -1,13 +1,9 @@
-from flask import Flask, render_template, request, redirect, url_for, jsonify, make_response
+﻿from flask import Flask, render_template, request, redirect, url_for, jsonify, make_response, session
 from datetime import datetime, timedelta
 import random
 import string
 import html
 import os
-import ipaddress
-import secrets
-import socket
-import uuid
 from dotenv import load_dotenv
 from auth import generate_token, token_required, verify_token, init_auth_routes
 import auth
@@ -37,16 +33,15 @@ load_dotenv()
 # Initialize Flask app
 app = Flask(__name__)
 CORS(app)
-app.config['MAX_CONTENT_LENGTH'] = 2 * 1024 * 1024
 
-# [EP/IL] Server 헤더 제거 — Werkzeug 버전 등 프레임워크 정보 노출 방지
+# [EP/IL] Server ?ㅻ뜑 ?쒓굅 ??Werkzeug 踰꾩쟾 ???꾨젅?꾩썙???뺣낫 ?몄텧 諛⑹?
 @app.after_request
 def set_security_headers(response):
     response.headers.pop('Server', None)
     response.headers['X-Content-Type-Options'] = 'nosniff'
     return response
 
-# [EP] 커스텀 에러 핸들러 — 기본 Werkzeug 에러 페이지 및 스택 트레이스 노출 방지
+# [EP] 而ㅼ뒪? ?먮윭 ?몃뱾????湲곕낯 Werkzeug ?먮윭 ?섏씠吏 諛??ㅽ깮 ?몃젅?댁뒪 ?몄텧 諛⑹?
 @app.errorhandler(404)
 def not_found_error(e):
     return jsonify({'error': 'Not found'}), 404
@@ -74,7 +69,8 @@ app.register_blueprint(swaggerui_blueprint, url_prefix=SWAGGER_URL)
 init_auth_routes(app)
 init_merchant_payment_routes(app)
 
-app.secret_key = os.getenv('FLASK_SECRET_KEY') or secrets.token_urlsafe(32)
+# Hardcoded secret key (CWE-798)
+app.secret_key = os.getenv("FLASK_SECRET_KEY", "dev-only-change-this-flask-secret")
 
 # Rate limiting configuration
 RATE_LIMIT_WINDOW = 3 * 60 * 60  # 3 hours in seconds
@@ -84,22 +80,13 @@ AUTHENTICATED_LIMIT = 10   # requests per user per window
 # In-memory rate limiting storage
 # Format: {key: [(timestamp, request_count), ...]}
 rate_limit_storage = defaultdict(list)
-auth_attempt_storage = defaultdict(list)
-
-MAX_LOGIN_ATTEMPTS = 5
-MAX_RESET_ATTEMPTS = 5
-AUTH_RATE_LIMIT_WINDOW = 15 * 60
-
-ALLOWED_IMAGE_EXTENSIONS = {'jpg', 'jpeg', 'png', 'gif', 'webp'}
-ALLOWED_IMAGE_MIME_TYPES = {'image/jpeg', 'image/png', 'image/gif', 'image/webp'}
-MAX_IMAGE_BYTES = 2 * 1024 * 1024
 
 CARD_CURRENCY_RATES = {
     'USD': {'rate': 1.0, 'symbol': '$', 'precision': 2},
-    'GBP': {'rate': 0.79, 'symbol': '£', 'precision': 2},
+    'GBP': {'rate': 0.79, 'symbol': 'GBP ', 'precision': 2},
     'NGN': {'rate': 1550.0, 'symbol': 'NGN ', 'precision': 2},
-    'JPY': {'rate': 149.5, 'symbol': '¥', 'precision': 2},
-    'EUR': {'rate': 0.92, 'symbol': '€', 'precision': 2},
+    'JPY': {'rate': 149.5, 'symbol': 'JPY ', 'precision': 2},
+    'EUR': {'rate': 0.92, 'symbol': 'EUR ', 'precision': 2},
     'QAR': {'rate': 3.64, 'symbol': 'QAR ', 'precision': 2},
     'BTC': {'rate': 0.000014, 'symbol': 'BTC ', 'precision': 8},
     'ETH': {'rate': 0.0004, 'symbol': 'ETH ', 'precision': 8}
@@ -153,82 +140,53 @@ def check_rate_limit(key, limit):
     rate_limit_storage[key].append((current_time, 1))
     return True, request_count + 1, limit
 
-def check_security_rate_limit(key, limit, window=AUTH_RATE_LIMIT_WINDOW):
+
+
+RESET_ATTEMPT_LIMIT = int(os.getenv("RESET_ATTEMPT_LIMIT", "5"))
+RESET_ATTEMPT_WINDOW_SECONDS = int(os.getenv("RESET_ATTEMPT_WINDOW_SECONDS", "900"))
+
+
+def generate_reset_captcha():
+    left = random.randint(2, 9)
+    right = random.randint(2, 9)
+    session["reset_captcha_answer"] = str(left + right)
+    return f"{left} + {right}"
+
+
+def check_reset_attempt_limit(username):
+    cleanup_rate_limit_storage()
     current_time = time.time()
-    auth_attempt_storage[key] = [
-        timestamp for timestamp in auth_attempt_storage[key]
-        if timestamp > current_time - window
+    client_ip = get_client_ip()
+    key = f"reset-password:{client_ip}:{username or '-'}"
+    attempts = [
+        (timestamp, count)
+        for timestamp, count in rate_limit_storage[key]
+        if timestamp > current_time - RESET_ATTEMPT_WINDOW_SECONDS
     ]
-    if len(auth_attempt_storage[key]) >= limit:
+    rate_limit_storage[key] = attempts
+    attempt_count = sum(count for _, count in attempts)
+    if attempt_count >= RESET_ATTEMPT_LIMIT:
         return False
-    auth_attempt_storage[key].append(current_time)
+    rate_limit_storage[key].append((current_time, 1))
     return True
 
-def clear_security_rate_limit(key):
-    auth_attempt_storage.pop(key, None)
 
-def is_valid_password(password):
-    return isinstance(password, str) and len(password) >= 8
+def enforce_reset_automation_controls(username, data):
+    if not check_reset_attempt_limit(username):
+        return jsonify({
+            "status": "error",
+            "message": "Too many reset attempts. Please try again later."
+        }), 429
 
-def is_valid_account_number(account_number):
-    return isinstance(account_number, str) and account_number.isdigit() and len(account_number) <= 20
+    expected = session.get("reset_captcha_answer")
+    supplied = str((data or {}).get("captcha_answer", "")).strip()
+    if not expected or supplied != expected:
+        return jsonify({
+            "status": "error",
+            "message": "CAPTCHA verification failed."
+        }), 400
 
-def is_valid_image_extension(filename):
-    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_IMAGE_EXTENSIONS
-
-def detect_image_mime(header):
-    if header.startswith(b'\xff\xd8\xff'):
-        return 'image/jpeg'
-    if header.startswith(b'\x89PNG\r\n\x1a\n'):
-        return 'image/png'
-    if header.startswith((b'GIF87a', b'GIF89a')):
-        return 'image/gif'
-    if len(header) >= 12 and header[:4] == b'RIFF' and header[8:12] == b'WEBP':
-        return 'image/webp'
     return None
-
-def validate_uploaded_image(file_storage):
-    filename = secure_filename(file_storage.filename or '')
-    if not filename or not is_valid_image_extension(filename):
-        return None, 'Only JPG, PNG, GIF, and WEBP images are allowed'
-
-    header = file_storage.stream.read(512)
-    file_storage.stream.seek(0, os.SEEK_END)
-    size = file_storage.stream.tell()
-    file_storage.stream.seek(0)
-
-    detected_mime = detect_image_mime(header)
-    if size <= 0 or size > MAX_IMAGE_BYTES:
-        return None, 'Image must be between 1 byte and 2 MB'
-    if detected_mime not in ALLOWED_IMAGE_MIME_TYPES:
-        return None, 'Uploaded file content is not a supported image'
-
-    extension = filename.rsplit('.', 1)[1].lower()
-    return f"{uuid.uuid4().hex}.{extension}", None
-
-def save_profile_image(content, extension):
-    filename = f"{uuid.uuid4().hex}.{extension}"
-    file_path = os.path.abspath(os.path.join(UPLOAD_FOLDER, filename))
-    upload_root = os.path.abspath(UPLOAD_FOLDER)
-    if not file_path.startswith(upload_root + os.sep):
-        raise ValueError('Invalid upload path')
-    with open(file_path, 'wb') as f:
-        f.write(content)
-    return filename
-
-def is_public_http_url(url):
-    parsed = urlparse(url)
-    if parsed.scheme not in {'http', 'https'} or not parsed.hostname:
-        return False
-    try:
-        infos = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80))
-        for info in infos:
-            ip = ipaddress.ip_address(info[4][0])
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                return False
-    except Exception:
-        return False
-    return True
 
 def ai_rate_limit(f):
     """Rate limiting decorator for AI endpoints"""
@@ -410,36 +368,43 @@ def blog():
 def register():
     if request.method == 'POST':
         try:
-            user_data = request.get_json() or {}
-            username = (user_data.get('username') or '').strip()
-            password = user_data.get('password') or ''
-            if not username or not is_valid_password(password):
-                return jsonify({
-                    'status': 'error',
-                    'message': 'Username is required and password must be at least 8 characters'
-                }), 400
-
+            # Mass Assignment Vulnerability - Client can send additional parameters
+            user_data = request.get_json()  # Changed to get_json()
             account_number = generate_account_number()
             
             # Check if username exists
             existing_user = execute_query(
                 "SELECT username FROM users WHERE username = %s",
-                (username,)
+                (user_data.get('username'),)
             )
             
             if existing_user and existing_user[0]:
                 return jsonify({
                     'status': 'error',
                     'message': 'Username already exists',
+                    'username': user_data.get('username'),
+                    'tried_at': str(datetime.now())  # Information disclosure
                 }), 400
             
-            query = """
-                INSERT INTO users (username, password, account_number)
-                VALUES (%s, %s, %s)
+            # Build dynamic query based on user input fields
+            # Vulnerability: Mass Assignment possible here
+            fields = ['username', 'password', 'account_number']
+            values = [user_data.get('username'), user_data.get('password'), account_number]
+            
+            # Include any additional parameters from user input
+            for key, value in user_data.items():
+                if key not in ['username', 'password']:
+                    fields.append(key)
+                    values.append(value)
+            
+            # Build the SQL query dynamically
+            query = f"""
+                INSERT INTO users ({', '.join(fields)})
+                VALUES ({', '.join(['%s'] * len(fields))})
                 RETURNING id, username, account_number, balance, is_admin
             """
             
-            result = execute_query(query, (username, password, account_number), fetch=True)
+            result = execute_query(query, values, fetch=True)
             
             if not result or not result[0]:
                 raise Exception("Failed to create user")
@@ -450,13 +415,22 @@ def register():
             sensitive_data = {
                 'status': 'success',
                 'message': 'Registration successful! Proceed to login',
-                'user': {
+                'debug_data': {  # Sensitive data exposed
+                    'user_id': user[0],
                     'username': user[1],
                     'account_number': user[2],
-                },
+                    'balance': float(user[3]) if user[3] else 1000.0,
+                    'is_admin': user[4],
+                    'registration_time': str(datetime.now()),
+                    'server_info': request.headers.get('User-Agent'),
+                    'raw_data': user_data,  # Exposing raw input data
+                    'fields_registered': fields  # Show what fields were registered
+                }
             }
             
             response = jsonify(sensitive_data)
+            response.headers['X-Debug-Info'] = str(sensitive_data['debug_data'])
+            response.headers['X-User-Info'] = f"id={user[0]};admin={user[4]};balance={user[3]}"
             
             return response
                 
@@ -464,7 +438,8 @@ def register():
             print(f"Registration error: {str(e)}")
             return jsonify({
                 'status': 'error',
-                'message': 'Registration failed'
+                'message': 'Registration failed',
+                'error': str(e)
             }), 500
         
     return render_template('register.html')
@@ -473,25 +448,23 @@ def register():
 def login():
     if request.method == 'POST':
         try:
-            data = request.get_json() or {}
-            username = (data.get('username') or '').strip()
-            password = data.get('password') or ''
+            data = request.get_json()
+            username = data.get('username')
+            password = data.get('password')
             suspension_message = 'Your account has been suspended, contact support or walk in to any of our branch to resolve the issue'
-            attempt_key = f"login:{get_client_ip()}:{username.lower()}"
-            if not check_security_rate_limit(attempt_key, MAX_LOGIN_ATTEMPTS):
-                return jsonify({
-                    'status': 'error',
-                    'message': 'Too many login attempts. Please try again later.'
-                }), 429
             
-            user = execute_query(
-                "SELECT * FROM users WHERE username = %s AND password = %s",
-                (username, password)
-            )
+            print(f"Login attempt - Username: {username}")  # Debug print
+            
+            # SQL Injection vulnerability (intentionally vulnerable)
+            query = f"SELECT * FROM users WHERE username='{username}' AND password='{password}'"
+            print(f"Debug - Login query: {query}")  # Debug print
+            
+            user = execute_query(query)
+            print(f"Debug - Query result: {user}")  # Debug print
             
             if user and len(user) > 0:
                 user = user[0]  # Get first row
-                clear_security_rate_limit(attempt_key)
+                print(f"Debug - Found user: {user}")  # Debug print
 
                 if len(user) > 9 and user[9]:
                     return jsonify({
@@ -501,6 +474,7 @@ def login():
                 
                 # Generate JWT token instead of using session
                 token = generate_token(user[0], user[1], user[5])
+                print(f"Debug - Generated token: {token}")  # Debug print
                 
                 response = make_response(jsonify({
                     'status': 'success',
@@ -508,27 +482,39 @@ def login():
                     'token': token,
                     'accountNumber': user[3],
                     'isAdmin':       user[5],
+                    'debug_info': {  # Vulnerability: Information disclosure
+                        'user_id': user[0],
+                        'username': user[1],
+                        'account_number': user[3],
+                        'is_admin': user[5],
+                        'login_time': str(datetime.now())
+                    }
                 }))
-                # [CF] SameSite=Lax 적용 — 크로스사이트 요청 시 쿠키 자동 전송 차단
-                response.set_cookie('token', token, httponly=True, samesite='Lax')
+                # [CF] SameSite=Lax ?곸슜 ???щ줈?ㅼ궗?댄듃 ?붿껌 ??荑좏궎 ?먮룞 ?꾩넚 李⑤떒
+                response.set_cookie('token', token, httponly=True, secure=os.getenv('AUTH_COOKIE_SECURE', 'false').lower() == 'true', samesite='Lax', max_age=int(os.getenv('JWT_TTL_SECONDS', '3600')))
                 return response
             
             # Vulnerability: Username enumeration
             return jsonify({
                 'status': 'error',
                 'message': 'Invalid credentials',
+                'debug_info': {  # Vulnerability: Information disclosure
+                    'attempted_username': username,
+                    'time': str(datetime.now())
+                }
             }), 401
             
         except Exception as e:
             print(f"Login error: {str(e)}")
             return jsonify({
                 'status': 'error',
-                'message': 'Login failed'
+                'message': 'Login failed',
+                'error': str(e)
             }), 500
         
     return render_template('login.html')
 
-# [IL] /debug/users 엔드포인트 제거 — 전체 사용자 정보(비밀번호 포함) 노출 방지
+# [IL] /debug/users ?붾뱶?ъ씤???쒓굅 ???꾩껜 ?ъ슜???뺣낫(鍮꾨?踰덊샇 ?ы븿) ?몄텧 諛⑹?
 
 @app.route('/dashboard')
 @token_required
@@ -564,18 +550,13 @@ def dashboard(current_user):
 
 # Check balance endpoint
 @app.route('/check_balance/<account_number>')
-@token_required
-def check_balance(current_user, account_number):
+def check_balance(account_number):
+    # Broken Object Level Authorization (BOLA) vulnerability
+    # No authentication check, anyone can check any account balance
     try:
-        actor = execute_query(
-            "SELECT account_number, is_admin FROM users WHERE id = %s",
-            (current_user['user_id'],)
-        )
-        if not actor or (not actor[0][1] and actor[0][0] != account_number):
-            return jsonify({'status': 'error', 'message': 'Access denied'}), 403
+        # Vulnerability: SQL Injection possible
         user = execute_query(
-            "SELECT username, balance FROM users WHERE account_number = %s",
-            (account_number,)
+            f"SELECT username, balance FROM users WHERE account_number='{account_number}'"
         )
         
         if user:
@@ -584,6 +565,7 @@ def check_balance(current_user, account_number):
                 'status': 'success',
                 'username': user[0][0],
                 'balance': float(user[0][1]),
+                'account_number': account_number
             })
         return jsonify({
             'status': 'error',
@@ -592,7 +574,7 @@ def check_balance(current_user, account_number):
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to check balance'
+            'message': str(e)
         }), 500
 
 # Transfer endpoint
@@ -600,7 +582,7 @@ def check_balance(current_user, account_number):
 @token_required
 def transfer(current_user):
     try:
-        # [CF] CSRF 방어: Origin/Referer 검증 — 타 도메인 악성 페이지의 송금 요청 차단
+        # [CF] CSRF 諛⑹뼱: Origin/Referer 寃利???? ?꾨찓???낆꽦 ?섏씠吏???↔툑 ?붿껌 李⑤떒
         origin = request.headers.get('Origin', '')
         referer = request.headers.get('Referer', '')
         host = request.host
@@ -610,12 +592,10 @@ def transfer(current_user):
             return jsonify({'error': 'Request origin not allowed'}), 403
 
         data = request.get_json()
+        # Vulnerability: No input validation on amount
+        # Vulnerability: Negative amounts allowed
         amount = float(data.get('amount'))
         to_account = data.get('to_account')
-        if amount <= 0:
-            return jsonify({'status': 'error', 'message': 'Amount must be greater than zero'}), 400
-        if not is_valid_account_number(to_account):
-            return jsonify({'status': 'error', 'message': 'Invalid recipient account'}), 400
         
         # Get sender's account number
         # Race condition vulnerability in checking balance
@@ -627,8 +607,10 @@ def transfer(current_user):
         from_account = sender_data[0]
         balance = float(sender_data[1])
         
-        if balance >= amount:
+        if balance >= abs(amount):  # Check against absolute value of amount
             try:
+                # Vulnerability: Negative transfers possible
+                # Vulnerability: No transaction atomicity
                 queries = [
                     (
                         "UPDATE users SET balance = balance - %s WHERE id = %s",
@@ -657,7 +639,7 @@ def transfer(current_user):
             except Exception as e:
                 return jsonify({
                     'status': 'error',
-                    'message': 'Transfer failed'
+                    'message': str(e)
                 }), 500
         else:
             return jsonify({
@@ -668,21 +650,16 @@ def transfer(current_user):
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Transfer failed'
+            'message': str(e)
         }), 500
 
 # Get transaction history endpoint
 @app.route('/transactions/<account_number>')
-@token_required
-def get_transaction_history(current_user, account_number):
+def get_transaction_history(account_number):
+    # Vulnerability: No authentication required (BOLA)
+    # Vulnerability: SQL Injection possible
     try:
-        actor = execute_query(
-            "SELECT account_number, is_admin FROM users WHERE id = %s",
-            (current_user['user_id'],)
-        )
-        if not actor or (not actor[0][1] and actor[0][0] != account_number):
-            return jsonify({'status': 'error', 'message': 'Access denied'}), 403
-        query = """
+        query = f"""
             SELECT 
                 id,
                 from_account,
@@ -692,11 +669,11 @@ def get_transaction_history(current_user, account_number):
                 transaction_type,
                 description
             FROM transactions 
-            WHERE from_account = %s OR to_account = %s
+            WHERE from_account='{account_number}' OR to_account='{account_number}'
             ORDER BY timestamp DESC
         """
         
-        transactions = execute_query(query, (account_number, account_number))
+        transactions = execute_query(query)
         
         # Vulnerability: Information disclosure
         transaction_list = [{
@@ -714,12 +691,15 @@ def get_transaction_history(current_user, account_number):
             'status': 'success',
             'account_number': account_number,
             'transactions': transaction_list,
+            'server_time': str(datetime.now())  # Vulnerability: Server information disclosure
         })
         
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to load transactions'
+            'message': str(e),
+            'query': query,  # Vulnerability: Query exposure
+            'account_number': account_number
         }), 500
 
 @app.route('/upload_profile_picture', methods=['POST'])
@@ -734,11 +714,17 @@ def upload_profile_picture(current_user):
         return jsonify({'error': 'No file selected'}), 400
         
     try:
-        filename, validation_error = validate_uploaded_image(file)
-        if validation_error:
-            return jsonify({'status': 'error', 'message': validation_error}), 400
-
-        file_path = os.path.abspath(os.path.join(UPLOAD_FOLDER, filename))
+        # Vulnerability: No file type validation
+        # Vulnerability: Using user-controlled filename
+        # Vulnerability: No file size check
+        # Vulnerability: No content-type validation
+        filename = secure_filename(file.filename)
+        
+        # Add random prefix to prevent filename collisions
+        filename = f"{random.randint(1, 1000000)}_{filename}"
+        
+        # Vulnerability: Path traversal possible if filename contains ../
+        file_path = os.path.join(UPLOAD_FOLDER, filename)
         
         file.save(file_path)
         
@@ -752,16 +738,19 @@ def upload_profile_picture(current_user):
         return jsonify({
             'status': 'success',
             'message': 'Profile picture uploaded successfully',
-            'file_path': os.path.join('static/uploads', filename)
+            'file_path': os.path.join('static/uploads', filename)  # Vulnerability: Path disclosure
         })
         
     except Exception as e:
+        # Vulnerability: Detailed error exposure
         print(f"Profile picture upload error: {str(e)}")
         return jsonify({
             'status': 'error',
-            'message': 'Profile picture upload failed'
+            'message': str(e),
+            'file_path': file_path  # Vulnerability: Information disclosure
         }), 500
 
+# Upload profile picture by URL (Intentionally Vulnerable to SSRF)
 @app.route('/upload_profile_picture_url', methods=['POST'])
 @token_required
 def upload_profile_picture_url(current_user):
@@ -772,36 +761,25 @@ def upload_profile_picture_url(current_user):
         if not image_url:
             return jsonify({'status': 'error', 'message': 'image_url is required'}), 400
 
-        if not is_public_http_url(image_url):
-            return jsonify({'status': 'error', 'message': 'URL is not allowed'}), 400
-
-        resp = requests.get(image_url, timeout=5, allow_redirects=False, verify=True, stream=True)
+        # Vulnerabilities:
+        # - No URL scheme/host allowlist (SSRF)
+        # - SSL verification disabled
+        # - Follows redirects
+        # - No content-type or size validation
+        resp = requests.get(image_url, timeout=10, allow_redirects=True, verify=False)
         if resp.status_code >= 400:
-            return jsonify({'status': 'error', 'message': 'Failed to fetch image'}), 400
+            return jsonify({'status': 'error', 'message': f'Failed to fetch URL: HTTP {resp.status_code}'}), 400
 
-        content_type = (resp.headers.get('Content-Type') or '').split(';')[0].lower()
-        if content_type not in ALLOWED_IMAGE_MIME_TYPES:
-            return jsonify({'status': 'error', 'message': 'Remote content is not a supported image'}), 400
+        # Derive filename from URL path (user-controlled)
+        parsed = urlparse(image_url)
+        basename = os.path.basename(parsed.path) or 'downloaded'
+        filename = secure_filename(basename)
+        filename = f"{random.randint(1, 1000000)}_{filename}"
+        file_path = os.path.join(UPLOAD_FOLDER, filename)
 
-        content = bytearray()
-        for chunk in resp.iter_content(chunk_size=8192):
-            if not chunk:
-                continue
-            content.extend(chunk)
-            if len(content) > MAX_IMAGE_BYTES:
-                return jsonify({'status': 'error', 'message': 'Remote image is too large'}), 400
-
-        detected_mime = detect_image_mime(bytes(content[:512]))
-        if detected_mime not in ALLOWED_IMAGE_MIME_TYPES:
-            return jsonify({'status': 'error', 'message': 'Remote file content is not a supported image'}), 400
-
-        extension = {
-            'image/jpeg': 'jpg',
-            'image/png': 'png',
-            'image/gif': 'gif',
-            'image/webp': 'webp',
-        }[detected_mime]
-        filename = save_profile_image(bytes(content), extension)
+        # Save content directly without validation
+        with open(file_path, 'wb') as f:
+            f.write(resp.content)
 
         # Store just the filename in DB (same pattern as file upload)
         execute_query(
@@ -814,21 +792,28 @@ def upload_profile_picture_url(current_user):
             'status': 'success',
             'message': 'Profile picture imported from URL',
             'file_path': os.path.join('static/uploads', filename),
+            'debug_info': {  # Information disclosure for learning
+                'fetched_url': image_url,
+                'http_status': resp.status_code,
+                'content_length': len(resp.content)
+            }
         })
     except Exception as e:
         print(f"URL image import error: {str(e)}")
         return jsonify({
             'status': 'error',
-            'message': 'URL image import failed'
+            'message': str(e)
         }), 500
 
+# Update user bio (Stored XSS vulnerability - no input sanitization)
 @app.route('/update_bio', methods=['POST'])
 @token_required
 def update_bio(current_user):
     try:
         data = request.get_json() or {}
-        bio = html.escape(str(data.get('bio', '')))[:1000]
+        bio = data.get('bio', '')
 
+        # Store bio without ANY sanitization - Stored XSS vulnerability
         execute_query(
             "UPDATE users SET bio = %s WHERE id = %s",
             (bio, current_user['user_id']),
@@ -838,12 +823,12 @@ def update_bio(current_user):
         return jsonify({
             'status': 'success',
             'message': 'Bio updated successfully',
-            'bio': bio
+            'bio': bio  # Echo back the unsanitized input
         })
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Bio update failed'
+            'message': str(e)
         }), 500
 
 # INTERNAL-ONLY ENDPOINTS FOR SSRF DEMO (INTENTIONALLY SENSITIVE)
@@ -987,10 +972,9 @@ def metadata_iam_role():
 @token_required
 def request_loan(current_user):
     try:
-        data = request.get_json() or {}
+        data = request.get_json()
+        # Vulnerability: No input validation on amount
         amount = float(data.get('amount'))
-        if amount <= 0 or amount > 100000:
-            return jsonify({'status': 'error', 'message': 'Invalid loan amount'}), 400
         
         execute_query(
             "INSERT INTO loans (user_id, amount) VALUES (%s, %s)",
@@ -1007,15 +991,15 @@ def request_loan(current_user):
         print(f"Loan request error: {str(e)}")
         return jsonify({
             'status': 'error',
-            'message': 'Loan request failed'
+            'message': str(e)
         }), 500
 
-# Hidden admin endpoint (security through obscurity)
-@app.route('/sup3r_s3cr3t_admin')
+# Admin endpoint: authenticated admins only; legacy hidden URL removed.
+@app.route('/admin')
 @token_required
 def admin_panel(current_user):
-    if not current_user['is_admin']:
-        return "Access Denied", 403
+    if not current_user.get('is_admin'):
+        return jsonify({'error': 'Not found'}), 404
 
     # Basic pagination to avoid rendering every user at once
     page = max(request.args.get('page', default=1, type=int), 1)
@@ -1088,7 +1072,20 @@ def approve_loan(current_user, loan_id):
             
             return jsonify({
                 'status': 'success',
-                'message': 'Loan approved successfully'
+                'message': 'Loan approved successfully',
+                'debug_info': {  # Vulnerability: Information disclosure
+                    'loan_id': loan_id,
+                    'loan_amount': float(loan[2]),
+                    'user_id': loan[1],
+                    'approved_by': current_user['username'],
+                    'approved_at': str(datetime.now()),
+                    'loan_details': {  # Excessive data exposure
+                        'id': loan[0],
+                        'user_id': loan[1],
+                        'amount': float(loan[2]),
+                        'status': loan[3]
+                    }
+                }
             })
         
         return jsonify({
@@ -1098,10 +1095,13 @@ def approve_loan(current_user, loan_id):
         }), 404
         
     except Exception as e:
+        # Vulnerability: Detailed error exposure
         print(f"Loan approval error: {str(e)}")
         return jsonify({
             'status': 'error',
             'message': 'Failed to approve loan',
+            'error': str(e),
+            'loan_id': loan_id
         }), 500
 
 # Delete account endpoint
@@ -1124,13 +1124,18 @@ def delete_account(current_user, user_id):
         return jsonify({
             'status': 'success',
             'message': 'Account deleted successfully',
+            'debug_info': {
+                'deleted_user_id': user_id,
+                'deleted_by': current_user['username'],
+                'timestamp': str(datetime.now())
+            }
         })
         
     except Exception as e:
         print(f"Delete account error: {str(e)}")
         return jsonify({
             'status': 'error',
-            'message': 'Failed to delete account'
+            'message': str(e)
         }), 500
 
 @app.route('/admin/toggle_suspension/<int:user_id>', methods=['POST'])
@@ -1181,7 +1186,7 @@ def toggle_account_suspension(current_user, user_id):
         print(f"Toggle suspension error: {str(e)}")
         return jsonify({
             'status': 'error',
-            'message': 'Failed to update suspension status'
+            'message': str(e)
         }), 500
 
 # Create admin endpoint
@@ -1193,18 +1198,15 @@ def create_admin(current_user):
     
     try:
         data = request.get_json()
-        username = (data.get('username') or '').strip()
-        password = data.get('password') or ''
-        if not username or not is_valid_password(password):
-            return jsonify({
-                'status': 'error',
-                'message': 'Username is required and password must be at least 8 characters'
-            }), 400
+        username = data.get('username')
+        password = data.get('password')
         account_number = generate_account_number()
         
+        # Vulnerability: SQL injection possible
+        # Vulnerability: No password complexity requirements
+        # Vulnerability: No account number uniqueness check
         execute_query(
-            "INSERT INTO users (username, password, account_number, is_admin) VALUES (%s, %s, %s, true)",
-            (username, password, account_number),
+            f"INSERT INTO users (username, password, account_number, is_admin) VALUES ('{username}', '{password}', '{account_number}', true)",
             fetch=False
         )
         
@@ -1217,7 +1219,7 @@ def create_admin(current_user):
         print(f"Create admin error: {str(e)}")
         return jsonify({
             'status': 'error',
-            'message': 'Failed to create admin account'
+            'message': str(e)
         }), 500
 
 
@@ -1226,39 +1228,49 @@ def create_admin(current_user):
 def forgot_password():
     if request.method == 'POST':
         try:
-            data = request.get_json() or {}
-            username = (data.get('username') or '').strip()
-            attempt_key = f"forgot:{get_client_ip()}:{username.lower()}"
-            if not check_security_rate_limit(attempt_key, MAX_RESET_ATTEMPTS):
-                return jsonify({
-                    'status': 'error',
-                    'message': 'Too many password reset requests. Please try again later.'
-                }), 429
+            data = request.get_json()  # Changed to get_json()
+            username = data.get('username')
             
+            # Vulnerability: SQL Injection possible
             user = execute_query(
-                "SELECT id FROM users WHERE username = %s",
-                (username,)
+                f"SELECT id FROM users WHERE username='{username}'"
             )
             
             if user:
-                reset_pin = ''.join(secrets.choice(string.digits) for _ in range(6))
+                # Weak reset pin logic (CWE-330)
+                # Using only 3 digits makes it easily guessable
+                reset_pin = str(random.randint(100, 999))
                 
+                # Store the reset PIN in database (in plaintext - CWE-319)
                 execute_query(
                     "UPDATE users SET reset_pin = %s WHERE username = %s",
                     (reset_pin, username),
                     fetch=False
                 )
                 
-            return jsonify({
-                'status': 'success',
-                'message': 'If the account exists, reset instructions have been sent.'
-            })
+                # Vulnerability: Information disclosure
+                return jsonify({
+                    'status': 'success',
+                    'message': 'Reset PIN has been sent to your email.',
+                    'debug_info': {  # Vulnerability: Information disclosure
+                        'timestamp': str(datetime.now()),
+                        'username': username,
+                        'pin_length': len(reset_pin),
+                        'pin': reset_pin  # Intentionally exposing pin for learning
+                    }
+                })
+            else:
+                # Vulnerability: Username enumeration
+                return jsonify({
+                    'status': 'error',
+                    'message': 'User not found'
+                }), 404
                 
         except Exception as e:
             print(f"Forgot password error: {str(e)}")
             return jsonify({
                 'status': 'error',
-                'message': 'Password reset request failed'
+                'message': str(e)
             }), 500
             
     return render_template('forgot_password.html')
@@ -1268,71 +1280,68 @@ def forgot_password():
 def reset_password():
     if request.method == 'POST':
         try:
-            data = request.get_json() or {}
-            username = (data.get('username') or '').strip()
-            reset_pin = str(data.get('reset_pin') or '')
-            new_password = data.get('new_password') or ''
-            attempt_key = f"reset:{get_client_ip()}:{username.lower()}"
-            if not check_security_rate_limit(attempt_key, MAX_RESET_ATTEMPTS):
-                return jsonify({
-                    'status': 'error',
-                    'message': 'Too many reset attempts. Please try again later.'
-                }), 429
-            if not is_valid_password(new_password):
-                return jsonify({
-                    'status': 'error',
-                    'message': 'Password must be at least 8 characters'
-                }), 400
+            data = request.get_json()
+            username = data.get('username')
+            reset_pin = data.get('reset_pin')
+            new_password = data.get('new_password')
+            guard_response = enforce_reset_automation_controls(username, data)
+            if guard_response:
+                return guard_response
             
+            # [AU] PIN reset attempts are rate-limited and CAPTCHA-protected.
+            # Vulnerability: Timing attack possible in PIN verification
             user = execute_query(
                 "SELECT id FROM users WHERE username = %s AND reset_pin = %s",
                 (username, reset_pin)
             )
             
             if user:
+                # Vulnerability: No password complexity requirements
+                # Vulnerability: No password history check
                 execute_query(
                     "UPDATE users SET password = %s, reset_pin = NULL WHERE username = %s",
                     (new_password, username),
                     fetch=False
                 )
-                clear_security_rate_limit(attempt_key)
                 
                 return jsonify({
                     'status': 'success',
                     'message': 'Password has been reset successfully'
                 })
             else:
+                # Vulnerability: Username enumeration possible
                 return jsonify({
                     'status': 'error',
                     'message': 'Invalid reset PIN'
                 }), 400
                 
         except Exception as e:
+            # Vulnerability: Detailed error exposure
             print(f"Reset password error: {str(e)}")
             return jsonify({
                 'status': 'error',
-                'message': 'Password reset failed'
+                'message': 'Password reset failed',
+                'error': str(e)
             }), 500
             
-    return render_template('reset_password.html')
+    return render_template('reset_password.html', captcha_question=generate_reset_captcha())
 
 # V1 API - Maintains all current vulnerabilities
 @app.route('/api/v1/forgot-password', methods=['POST'])
 def api_v1_forgot_password():
     try:
-        data = request.get_json() or {}
-        username = (data.get('username') or '').strip()
-        attempt_key = f"api-forgot:{get_client_ip()}:{username.lower()}"
-        if not check_security_rate_limit(attempt_key, MAX_RESET_ATTEMPTS):
-            return jsonify({'status': 'error', 'message': 'Too many reset requests. Please try again later.'}), 429
+        data = request.get_json()
+        username = data.get('username')
         
+        # Vulnerability: SQL Injection possible
         user = execute_query(
-            "SELECT id FROM users WHERE username = %s",
-            (username,)
+            f"SELECT id FROM users WHERE username='{username}'"
         )
         
         if user:
-            reset_pin = ''.join(secrets.choice(string.digits) for _ in range(6))
+            # Weak reset pin logic (CWE-330)
+            # Using only 3 digits makes it easily guessable
+            reset_pin = str(random.randint(100, 999))
             
             # Store the reset PIN in database (in plaintext - CWE-319)
             execute_query(
@@ -1341,35 +1350,47 @@ def api_v1_forgot_password():
                 fetch=False
             )
             
-        return jsonify({
-            'status': 'success',
-            'message': 'If the account exists, reset instructions have been sent.'
-        })
+            # Vulnerability: Information disclosure
+            return jsonify({
+                'status': 'success',
+                'message': 'Reset PIN has been sent to your email.',
+                'debug_info': {  # Vulnerability: Information disclosure
+                    'timestamp': str(datetime.now()),
+                    'username': username,
+                    'pin_length': len(reset_pin),
+                    'pin': reset_pin  # Intentionally exposing pin for learning
+                }
+            })
+        else:
+            # Vulnerability: Username enumeration
+            return jsonify({
+                'status': 'error',
+                'message': 'User not found'
+            }), 404
                 
     except Exception as e:
+        # Vulnerability: Detailed error exposure
         print(f"Forgot password error: {str(e)}")
         return jsonify({
             'status': 'error',
-            'message': 'Password reset request failed'
+            'message': str(e)
         }), 500
 
 # V2 API - Fixes excessive data exposure but still vulnerable to other issues
 @app.route('/api/v2/forgot-password', methods=['POST'])
 def api_v2_forgot_password():
     try:
-        data = request.get_json() or {}
-        username = (data.get('username') or '').strip()
-        attempt_key = f"api-forgot:{get_client_ip()}:{username.lower()}"
-        if not check_security_rate_limit(attempt_key, MAX_RESET_ATTEMPTS):
-            return jsonify({'status': 'error', 'message': 'Too many reset requests. Please try again later.'}), 429
+        data = request.get_json()
+        username = data.get('username')
         
+        # Vulnerability: SQL Injection still possible
         user = execute_query(
-            "SELECT id FROM users WHERE username = %s",
-            (username,)
+            f"SELECT id FROM users WHERE username='{username}'"
         )
         
         if user:
-            reset_pin = ''.join(secrets.choice(string.digits) for _ in range(6))
+            # Weak reset pin logic (CWE-330) - still using 3 digits
+            reset_pin = str(random.randint(100, 999))
             
             # Store the reset PIN in database (in plaintext - CWE-319)
             execute_query(
@@ -1378,35 +1399,46 @@ def api_v2_forgot_password():
                 fetch=False
             )
             
-        return jsonify({
-            'status': 'success',
-            'message': 'If the account exists, reset instructions have been sent.'
-        })
+            # Fixed: No longer exposing PIN and PIN length in response
+            return jsonify({
+                'status': 'success',
+                'message': 'Reset PIN has been sent to your email.',
+                'debug_info': {  # Still excessive data exposure but not PIN
+                    'timestamp': str(datetime.now()),
+                    'username': username
+                    # PIN and PIN length removed
+                }
+            })
+        else:
+            # Vulnerability: Username enumeration still possible
+            return jsonify({
+                'status': 'error',
+                'message': 'User not found'
+            }), 404
                 
     except Exception as e:
+        # Vulnerability: Detailed error exposure still exists
         print(f"Forgot password error: {str(e)}")
         return jsonify({
             'status': 'error',
-            'message': 'Password reset request failed'
+            'message': str(e)
         }), 500
 
 # V3 API - Uses 4-digit PIN, otherwise similar vulnerabilities
 @app.route('/api/v3/forgot-password', methods=['POST'])
 def api_v3_forgot_password():
     try:
-        data = request.get_json() or {}
-        username = (data.get('username') or '').strip()
-        attempt_key = f"api-forgot:{get_client_ip()}:{username.lower()}"
-        if not check_security_rate_limit(attempt_key, MAX_RESET_ATTEMPTS):
-            return jsonify({'status': 'error', 'message': 'Too many reset requests. Please try again later.'}), 429
+        data = request.get_json()
+        username = data.get('username')
         
+        # Vulnerability: SQL Injection still possible
         user = execute_query(
-            "SELECT id FROM users WHERE username = %s",
-            (username,)
+            f"SELECT id FROM users WHERE username='{username}'"
         )
         
         if user:
-            reset_pin = ''.join(secrets.choice(string.digits) for _ in range(6))
+            # Weak reset pin logic (CWE-330) - now 4 digits but still guessable
+            reset_pin = str(random.randint(1000, 9999))
             
             # Store the reset PIN in database (in plaintext - CWE-319)
             execute_query(
@@ -1415,26 +1447,38 @@ def api_v3_forgot_password():
                 fetch=False
             )
             
-        return jsonify({
-            'status': 'success',
-            'message': 'If the account exists, reset instructions have been sent.'
-        })
+            # Fixed: No PIN exposure in response
+            return jsonify({
+                'status': 'success',
+                'message': 'Reset PIN has been sent to your email.',
+                'debug_info': {  # Still minor data exposure
+                    'timestamp': str(datetime.now()),
+                    'username': username
+                }
+            })
+        else:
+            # Vulnerability: Username enumeration still possible
+            return jsonify({
+                'status': 'error',
+                'message': 'User not found'
+            }), 404
                 
     except Exception as e:
+        # Vulnerability: Detailed error exposure still exists
         print(f"Forgot password error: {str(e)}")
         return jsonify({
             'status': 'error',
-            'message': 'Password reset request failed'
+            'message': str(e)
         }), 500
 
 # API endpoint to get user details (for admin modal)
 @app.route('/api/v3/user/<int:user_id>', methods=['GET'])
 @token_required
 def api_v3_get_user(current_user, user_id):
+    """Get user details by ID - Vulnerable to IDOR"""
     try:
-        if not current_user.get('is_admin') and current_user.get('user_id') != user_id:
-            return jsonify({'status': 'error', 'message': 'Access denied'}), 403
-
+        # Vulnerability: No authorization check - any user can fetch any user's details
+        # This is an IDOR (Insecure Direct Object Reference) vulnerability
         user = execute_query(
             "SELECT * FROM users WHERE id = %s",
             (user_id,)
@@ -1461,79 +1505,96 @@ def api_v3_get_user(current_user, user_id):
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to load user details'
+            'message': str(e)
         }), 500
 
 # V1 API for reset password
 @app.route('/api/v1/reset-password', methods=['POST'])
 def api_v1_reset_password():
     try:
-        data = request.get_json() or {}
-        username = (data.get('username') or '').strip()
-        reset_pin = str(data.get('reset_pin') or '')
-        new_password = data.get('new_password') or ''
-        attempt_key = f"api-reset:{get_client_ip()}:{username.lower()}"
-        if not check_security_rate_limit(attempt_key, MAX_RESET_ATTEMPTS):
-            return jsonify({'status': 'error', 'message': 'Too many reset attempts. Please try again later.'}), 429
-        if not is_valid_password(new_password):
-            return jsonify({'status': 'error', 'message': 'Password must be at least 8 characters'}), 400
+        data = request.get_json()
+        username = data.get('username')
+        reset_pin = data.get('reset_pin')
+        new_password = data.get('new_password')
+        guard_response = enforce_reset_automation_controls(username, data)
+        if guard_response:
+            return guard_response
         
+        # [AU] PIN reset attempts are rate-limited and CAPTCHA-protected.
+        # Vulnerability: Timing attack possible in PIN verification
         user = execute_query(
             "SELECT id FROM users WHERE username = %s AND reset_pin = %s",
             (username, reset_pin)
         )
         
         if user:
+            # Vulnerability: No password complexity requirements
+            # Vulnerability: No password history check
             execute_query(
                 "UPDATE users SET password = %s, reset_pin = NULL WHERE username = %s",
                 (new_password, username),
                 fetch=False
             )
-            clear_security_rate_limit(attempt_key)
             
             return jsonify({
                 'status': 'success',
                 'message': 'Password has been reset successfully',
+                'debug_info': {  # Additional debug info for v1
+                    'timestamp': str(datetime.now()),
+                    'username': username,
+                    'reset_success': True,
+                    'reset_pin_used': reset_pin  # Intentionally exposing used pin
+                }
             })
         else:
+            # Vulnerability: Username enumeration possible
             return jsonify({
                 'status': 'error',
                 'message': 'Invalid reset PIN',
+                'debug_info': {  # Additional debug info for v1
+                    'timestamp': str(datetime.now()),
+                    'username': username,
+                    'reset_success': False,
+                    'attempted_pin': reset_pin  # Exposing attempted pin
+                }
             }), 400
                 
     except Exception as e:
+        # Vulnerability: Detailed error exposure
         print(f"Reset password error: {str(e)}")
         return jsonify({
             'status': 'error',
-            'message': 'Password reset failed'
+            'message': 'Password reset failed',
+            'error': str(e)
         }), 500
 
 # V2 API for reset password
 @app.route('/api/v2/reset-password', methods=['POST'])
 def api_v2_reset_password():
     try:
-        data = request.get_json() or {}
-        username = (data.get('username') or '').strip()
-        reset_pin = str(data.get('reset_pin') or '')
-        new_password = data.get('new_password') or ''
-        attempt_key = f"api-reset:{get_client_ip()}:{username.lower()}"
-        if not check_security_rate_limit(attempt_key, MAX_RESET_ATTEMPTS):
-            return jsonify({'status': 'error', 'message': 'Too many reset attempts. Please try again later.'}), 429
-        if not is_valid_password(new_password):
-            return jsonify({'status': 'error', 'message': 'Password must be at least 8 characters'}), 400
+        data = request.get_json()
+        username = data.get('username')
+        reset_pin = data.get('reset_pin')
+        new_password = data.get('new_password')
+        guard_response = enforce_reset_automation_controls(username, data)
+        if guard_response:
+            return guard_response
         
+        # [AU] PIN reset attempts are rate-limited and CAPTCHA-protected.
+        # Vulnerability: Timing attack possible in PIN verification
         user = execute_query(
             "SELECT id FROM users WHERE username = %s AND reset_pin = %s",
             (username, reset_pin)
         )
         
         if user:
+            # Vulnerability: No password complexity requirements
+            # Vulnerability: No password history check
             execute_query(
                 "UPDATE users SET password = %s, reset_pin = NULL WHERE username = %s",
                 (new_password, username),
                 fetch=False
             )
-            clear_security_rate_limit(attempt_key)
             
             # Fixed: Less excessive data exposure
             return jsonify({
@@ -1542,6 +1603,7 @@ def api_v2_reset_password():
                 # Debug info removed in v2
             })
         else:
+            # Vulnerability: Username enumeration still possible
             return jsonify({
                 'status': 'error',
                 'message': 'Invalid reset PIN'
@@ -1549,6 +1611,7 @@ def api_v2_reset_password():
             }), 400
                 
     except Exception as e:
+        # Vulnerability: Still exposing error details but less verbose
         print(f"Reset password error: {str(e)}")
         return jsonify({
             'status': 'error',
@@ -1560,16 +1623,16 @@ def api_v2_reset_password():
 @app.route('/api/v3/reset-password', methods=['POST'])
 def api_v3_reset_password():
     try:
-        data = request.get_json() or {}
-        username = (data.get('username') or '').strip()
-        reset_pin = str(data.get('reset_pin') or '')
-        new_password = data.get('new_password') or ''
-        attempt_key = f"api-reset:{get_client_ip()}:{username.lower()}"
-        if not check_security_rate_limit(attempt_key, MAX_RESET_ATTEMPTS):
-            return jsonify({'status': 'error', 'message': 'Too many reset attempts. Please try again later.'}), 429
-        if not is_valid_password(new_password):
-            return jsonify({'status': 'error', 'message': 'Password must be at least 8 characters'}), 400
+        data = request.get_json()
+        username = data.get('username')
+        reset_pin = data.get('reset_pin')
+        new_password = data.get('new_password')
+        guard_response = enforce_reset_automation_controls(username, data)
+        if guard_response:
+            return guard_response
         
+        # [AU] PIN reset attempts are rate-limited and CAPTCHA-protected.
+        # Vulnerability: Timing attack possible in PIN verification
         user = execute_query(
             "SELECT id FROM users WHERE username = %s AND reset_pin = %s",
             (username, reset_pin)
@@ -1581,7 +1644,6 @@ def api_v3_reset_password():
                 (new_password, username),
                 fetch=False
             )
-            clear_security_rate_limit(attempt_key)
             
             return jsonify({
                 'status': 'success',
@@ -1603,26 +1665,21 @@ def api_v3_reset_password():
 @app.route('/api/transactions', methods=['GET'])
 @token_required
 def api_transactions(current_user):
+    # Vulnerability: No validation of account_number parameter
     account_number = request.args.get('account_number')
     
-    if not is_valid_account_number(account_number):
+    if not account_number:
         return jsonify({'error': 'Account number required'}), 400
-
-    actor = execute_query(
-        "SELECT account_number, is_admin FROM users WHERE id = %s",
-        (current_user['user_id'],)
-    )
-    if not actor or (not actor[0][1] and actor[0][0] != account_number):
-        return jsonify({'error': 'Access denied'}), 403
         
-    query = """
+    # Vulnerability: SQL Injection
+    query = f"""
         SELECT * FROM transactions 
-        WHERE from_account = %s OR to_account = %s
+        WHERE from_account='{account_number}' OR to_account='{account_number}'
         ORDER BY timestamp DESC
     """
     
     try:
-        transactions = execute_query(query, (account_number, account_number))
+        transactions = execute_query(query)
         
         # Convert Decimal objects to float for JSON serialization
         transaction_list = []
@@ -1643,7 +1700,7 @@ def api_transactions(current_user):
         })
         
     except Exception as e:
-        return jsonify({'error': 'Unable to load transactions'}), 500
+        return jsonify({'error': str(e)}), 500
 
 @app.route('/api/virtual-cards/create', methods=['POST'])
 @token_required
@@ -1651,9 +1708,8 @@ def create_virtual_card(current_user):
     try:
         data = request.get_json()
         
+        # Vulnerability: No validation on card limit
         card_limit = float(data.get('card_limit', 1000.0))
-        if card_limit <= 0 or card_limit > 100000:
-            return jsonify({'status': 'error', 'message': 'Invalid card limit'}), 400
         
         # Generate card details
         card_number = generate_card_number()
@@ -1661,23 +1717,20 @@ def create_virtual_card(current_user):
         # Vulnerability: Fixed expiry date calculation
         expiry_date = (datetime.now() + timedelta(days=365)).strftime('%m/%y')
         
+        # Vulnerability: SQL injection possible in card_type
         card_type = data.get('card_type', 'standard')
-        if card_type not in {'standard', 'premium', 'business'}:
-            card_type = 'standard'
         card_currency = normalize_card_currency(data.get('currency'))
         
-        query = """
+        # Create virtual card
+        query = f"""
             INSERT INTO virtual_cards 
             (user_id, card_number, cvv, expiry_date, card_limit, card_type, currency)
             VALUES 
-            (%s, %s, %s, %s, %s, %s, %s)
+            ({current_user['user_id']}, '{card_number}', '{cvv}', '{expiry_date}', {card_limit}, '{card_type}', '{card_currency}')
             RETURNING id
         """
         
-        result = execute_query(query, (
-            current_user['user_id'], card_number, cvv, expiry_date,
-            card_limit, card_type, card_currency
-        ))
+        result = execute_query(query)
         
         if result:
             # Vulnerability: Sensitive data exposure
@@ -1703,16 +1756,18 @@ def create_virtual_card(current_user):
         }), 500
         
     except Exception as e:
+        # Vulnerability: Detailed error exposure
         return jsonify({
             'status': 'error',
-            'message': 'Failed to create virtual card'
+            'message': str(e)
         }), 500
 
 @app.route('/api/virtual-cards', methods=['GET'])
 @token_required
 def get_virtual_cards(current_user):
     try:
-        query = """
+        # Vulnerability: No pagination
+        query = f"""
             SELECT
                 id,
                 card_number,
@@ -1727,10 +1782,10 @@ def get_virtual_cards(current_user):
                 card_type,
                 currency
             FROM virtual_cards 
-            WHERE user_id = %s
+            WHERE user_id = {current_user['user_id']}
         """
         
-        cards = execute_query(query, (current_user['user_id'],))
+        cards = execute_query(query)
         
         # Vulnerability: Sensitive data exposure
         return jsonify({
@@ -1755,21 +1810,23 @@ def get_virtual_cards(current_user):
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to load virtual cards'
+            'message': str(e)
         }), 500
 
 @app.route('/api/virtual-cards/<int:card_id>/toggle-freeze', methods=['POST'])
 @token_required
 def toggle_card_freeze(current_user, card_id):
     try:
-        query = """
+        # Vulnerability: No CSRF protection
+        # Vulnerability: BOLA - no verification if card belongs to user
+        query = f"""
             UPDATE virtual_cards 
             SET is_frozen = NOT is_frozen 
-            WHERE id = %s AND user_id = %s
+            WHERE id = {card_id}
             RETURNING is_frozen
         """
         
-        result = execute_query(query, (card_id, current_user['user_id']))
+        result = execute_query(query)
         
         if result:
             return jsonify({
@@ -1785,22 +1842,24 @@ def toggle_card_freeze(current_user, card_id):
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to update card'
+            'message': str(e)
         }), 500
 
 @app.route('/api/virtual-cards/<int:card_id>/transactions', methods=['GET'])
 @token_required
 def get_card_transactions(current_user, card_id):
     try:
-        query = """
+        # Vulnerability: BOLA - no verification if card belongs to user
+        # Vulnerability: SQL Injection possible
+        query = f"""
             SELECT ct.*, vc.card_number, vc.currency
             FROM card_transactions ct
             JOIN virtual_cards vc ON ct.card_id = vc.id
-            WHERE ct.card_id = %s AND vc.user_id = %s
+            WHERE ct.card_id = {card_id}
             ORDER BY ct.timestamp DESC
         """
         
-        transactions = execute_query(query, (card_id, current_user['user_id']))
+        transactions = execute_query(query)
         
         # Vulnerability: Information disclosure
         return jsonify({
@@ -1821,35 +1880,61 @@ def get_card_transactions(current_user, card_id):
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to load card transactions'
+            'message': str(e)
         }), 500
 
 @app.route('/api/virtual-cards/<int:card_id>/update-limit', methods=['POST'])
 @token_required
 def update_card_limit(current_user, card_id):
     try:
-        data = request.get_json() or {}
-        card_limit = float(data.get('card_limit'))
-        if card_limit <= 0 or card_limit > 100000:
-            return jsonify({'status': 'error', 'message': 'Invalid card limit'}), 400
-
-        query = """
+        data = request.get_json()
+        
+        # Mass Assignment Vulnerability - Build dynamic query based on all input fields
+        update_fields = []
+        update_values = []
+        updated_fields_list = []  # Store field names in a regular list
+        
+        # Iterate through all fields sent in request
+        # Vulnerability: No whitelist of allowed fields
+        # This allows updating any column including balance
+        for key, value in data.items():
+            # Convert value to float if it's numeric
+            try:
+                value = float(value)
+            except (ValueError, TypeError):
+                value = str(value)
+            
+            # Vulnerability: Direct field name injection
+            update_fields.append(f"{key} = %s")
+            update_values.append(value)
+            updated_fields_list.append(key)  # Add to list instead of dict_keys
+            
+        # Vulnerability: BOLA - no verification if card belongs to user
+        query = f"""
             UPDATE virtual_cards 
-            SET card_limit = %s
-            WHERE id = %s AND user_id = %s
+            SET {', '.join(update_fields)}
+            WHERE id = {card_id}
             RETURNING id, card_limit, current_balance, is_frozen, is_active, card_type, currency
         """
         
-        result = execute_query(query, (card_limit, card_id, current_user['user_id']))
+        result = execute_query(query, tuple(update_values))
         
         if result:
+            # Vulnerability: Information disclosure - returning all updated fields
             return jsonify({
                 'status': 'success',
                 'message': 'Card updated successfully',
-                'card': {
-                    'id': result[0][0],
-                    'card_limit': float(result[0][1]),
-                    'currency': result[0][6]
+                'debug_info': {
+                    'updated_fields': updated_fields_list,  # Use list instead of dict_keys
+                    'card_details': {
+                        'id': result[0][0],
+                        'card_limit': float(result[0][1]),
+                        'current_balance': float(result[0][2]),
+                        'is_frozen': result[0][3],
+                        'is_active': result[0][4],
+                        'card_type': result[0][5],
+                        'currency': result[0][6]
+                    }
                 }
             })
             
@@ -1859,9 +1944,10 @@ def update_card_limit(current_user, card_id):
         }), 404
             
     except Exception as e:
+        # Vulnerability: Detailed error exposure
         return jsonify({
             'status': 'error',
-            'message': 'Unable to update card'
+            'message': str(e)
         }), 500
 
 @app.route('/api/virtual-cards/<int:card_id>/fund', methods=['POST'])
@@ -1880,9 +1966,9 @@ def fund_virtual_card(current_user, card_id):
         card_query = """
             SELECT id, user_id, card_number, card_limit, current_balance, is_frozen, currency, card_type
             FROM virtual_cards
-            WHERE id = %s AND user_id = %s
+            WHERE id = %s
         """
-        card_result = execute_query(card_query, (card_id, current_user['user_id']))
+        card_result = execute_query(card_query, (card_id,))
 
         if not user_result or not card_result:
             return jsonify({
@@ -1893,8 +1979,18 @@ def fund_virtual_card(current_user, card_id):
         user_account_number, user_balance = user_result[0]
         card = card_result[0]
         card_currency = normalize_card_currency(card[6])
-        usd_amount = float(data.get('amount', 0))
-        exchange_rate = CARD_CURRENCY_RATES[card_currency]['rate']
+        funding_context = {
+            'amount': data.get('amount', 0),
+            'exchange_rate': CARD_CURRENCY_RATES[card_currency]['rate']
+        }
+
+        # Vulnerability: Mass assignment allows client input to override
+        # internal funding fields such as the exchange rate.
+        for key, value in data.items():
+            funding_context[key] = value
+
+        usd_amount = float(funding_context.get('amount', 0))
+        exchange_rate = float(funding_context.get('exchange_rate'))
 
         if usd_amount <= 0:
             return jsonify({
@@ -1988,7 +2084,7 @@ def fund_virtual_card(current_user, card_id):
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to fund card'
+            'message': str(e)
         }), 500
 
 @app.route('/api/bill-categories', methods=['GET'])
@@ -2009,18 +2105,19 @@ def get_bill_categories():
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to load bill categories'
+            'message': str(e)  # Vulnerability: Detailed error exposure
         }), 500
 
 @app.route('/api/billers/by-category/<int:category_id>', methods=['GET'])
 def get_billers_by_category(category_id):
     try:
-        query = """
+        # Vulnerability: SQL injection possible
+        query = f"""
             SELECT * FROM billers 
-            WHERE category_id = %s
+            WHERE category_id = {category_id} 
             AND is_active = TRUE
         """
-        billers = execute_query(query, (category_id,))
+        billers = execute_query(query)
         
         # Vulnerability: Information disclosure
         return jsonify({
@@ -2037,7 +2134,7 @@ def get_billers_by_category(category_id):
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to load billers'
+            'message': str(e)
         }), 500
 
 @app.route('/api/bill-payments/create', methods=['POST'])
@@ -2051,28 +2148,24 @@ def create_bill_payment(current_user):
         amount = float(data.get('amount'))
         payment_method = data.get('payment_method')
         card_id = data.get('card_id') if payment_method == 'virtual_card' else None
-        if amount <= 0:
-            return jsonify({'status': 'error', 'message': 'Amount must be greater than zero'}), 400
-        if payment_method not in {'balance', 'virtual_card'}:
-            return jsonify({'status': 'error', 'message': 'Invalid payment method'}), 400
 
-        payer_query = """
+        payer_query = f"""
             SELECT id, username, account_number, balance
             FROM users
-            WHERE id = %s
+            WHERE id = {current_user['user_id']}
         """
-        payer = execute_query(payer_query, (current_user['user_id'],))
+        payer = execute_query(payer_query)
 
-        biller_query = """
+        biller_query = f"""
             SELECT
                 b.account_number,
                 b.name,
                 bc.name
             FROM billers b
             JOIN bill_categories bc ON b.category_id = bc.id
-            WHERE b.id = %s
+            WHERE b.id = {biller_id}
         """
-        biller = execute_query(biller_query, (biller_id,))
+        biller = execute_query(biller_query)
 
         if not payer or not biller:
             return jsonify({
@@ -2088,16 +2181,19 @@ def create_bill_payment(current_user):
         biller_name = biller[1]
         category_name = biller[2]
         
+        # Vulnerability: No input validation
+        # Vulnerability: No amount validation
+        # Vulnerability: No payment method validation
+        
         if payment_method == 'virtual_card' and card_id:
-            card_query = """
+            # Vulnerability: BOLA - no verification if card belongs to user
+            # Vulnerability: SQL injection possible
+            card_query = f"""
                 SELECT current_balance, card_limit, is_frozen 
                 FROM virtual_cards 
-                WHERE id = %s AND user_id = %s
+                WHERE id = {card_id}
             """
-            card_result = execute_query(card_query, (card_id, current_user['user_id']))
-            if not card_result:
-                return jsonify({'status': 'error', 'message': 'Card not found'}), 404
-            card = card_result[0]
+            card = execute_query(card_query)[0]
             
             if card[2]:  # is_frozen
                 return jsonify({
@@ -2121,7 +2217,7 @@ def create_bill_payment(current_user):
                 }), 400
         
         # Generate reference number
-        reference = f"BILL{secrets.token_hex(8).upper()}"
+        reference = f"BILL{int(time.time())}"  # Vulnerability: Predictable reference numbers
         
         # Create payment record
         queries = []
@@ -2197,14 +2293,16 @@ def create_bill_payment(current_user):
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to process payment'
+            'message': str(e)
         }), 500
 
 @app.route('/api/bill-payments/history', methods=['GET'])
 @token_required
 def get_payment_history(current_user):
     try:
-        query = """
+        # Vulnerability: No pagination
+        # Vulnerability: SQL injection possible
+        query = f"""
             SELECT 
                 bp.*,
                 b.name as biller_name,
@@ -2214,11 +2312,11 @@ def get_payment_history(current_user):
             JOIN billers b ON bp.biller_id = b.id
             JOIN bill_categories bc ON b.category_id = bc.id
             LEFT JOIN virtual_cards vc ON bp.card_id = vc.id
-            WHERE bp.user_id = %s
+            WHERE bp.user_id = {current_user['user_id']}
             ORDER BY bp.created_at DESC
         """
         
-        payments = execute_query(query, (current_user['user_id'],))
+        payments = execute_query(query)
         
         # Vulnerability: Excessive data exposure
         return jsonify({
@@ -2241,7 +2339,7 @@ def get_payment_history(current_user):
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to load payment history'
+            'message': str(e)
         }), 500
 
 # AI CUSTOMER SUPPORT AGENT ROUTES (INTENTIONALLY VULNERABLE)
@@ -2310,10 +2408,11 @@ def ai_chat_authenticated(current_user):
         })
         
     except Exception as e:
-        print(f"AI chat error: {str(e)}")
+        # VULNERABILITY: Detailed error messages
         return jsonify({
             'status': 'error',
-            'message': 'AI chat failed'
+            'message': f'AI chat error: {str(e)}',
+            'system_info': ai_agent.get_system_info()
         }), 500
 
 @app.route('/api/ai/chat/anonymous', methods=['POST'])
@@ -2349,32 +2448,37 @@ def ai_chat_anonymous():
         })
         
     except Exception as e:
-        print(f"Anonymous AI chat error: {str(e)}")
         return jsonify({
             'status': 'error',
-            'message': 'Anonymous AI chat failed'
+            'message': f'Anonymous AI chat error: {str(e)}',
+            'system_info': ai_agent.get_system_info()
         }), 500
 
 @app.route('/api/ai/system-info', methods=['GET'])
 @ai_rate_limit
-@token_required
-def ai_system_info(current_user):
+def ai_system_info():
+    """
+    VULNERABILITY: Exposes AI system information without authentication
+    """
     try:
         return jsonify({
             'status': 'success',
+            'system_info': ai_agent.get_system_info(),
             'endpoints': {
                 'authenticated_chat': '/api/ai/chat',
                 'anonymous_chat': '/api/ai/chat/anonymous',
+                'system_info': '/api/ai/system-info'
             },
             'modes': {
                 'authenticated': 'Requires JWT token, includes user context',
                 'anonymous': 'No authentication, no user context'
             },
+            # [IL] 痍⑥빟??紐⑸줉 諛?怨듦꺽 ?덉떆 ?쒓굅 ??怨듦꺽?먯뿉寃??뚰듃 ?쒓났 諛⑹?
         })
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to load AI chat metadata'
+            'message': str(e)
         }), 500
 
 @app.route('/api/ai/rate-limit-status', methods=['GET'])
@@ -2445,10 +2549,11 @@ def ai_rate_limit_status():
     except Exception as e:
         return jsonify({
             'status': 'error',
-            'message': 'Unable to load rate limit status'
+            'message': str(e)
         }), 500
 
 if __name__ == '__main__':
     init_db()
-    # [EP] debug=False — 스택 트레이스 및 Werkzeug 디버거 노출 방지
+    # [EP] debug=False ???ㅽ깮 ?몃젅?댁뒪 諛?Werkzeug ?붾쾭嫄??몄텧 諛⑹?
     app.run(host='0.0.0.0', port=5000, debug=False)
+
