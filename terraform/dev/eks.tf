@@ -122,7 +122,7 @@ resource "aws_eks_node_group" "dev_spot" {
 
   capacity_type  = "SPOT"
   instance_types = ["t3.small"]
-  ami_type       = "AL2_x86_64"
+  ami_type       = "AL2023_x86_64_STANDARD"
   disk_size      = 20
 
   scaling_config {

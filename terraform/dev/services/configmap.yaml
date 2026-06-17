@@ -3,7 +3,7 @@ kind: ConfigMap
 metadata:
   name: vuln-bank-config
 data:
-  DB_HOST: "REPLACE_WITH_TERRAFORM_OUTPUT_RDS_ADDRESS"
+  DB_HOST: "<YOUR_RDS_ENDPOINT>"  # TODO: terraform output db_endpoint 값으로 교체 (예: xxx.yyy.ap-northeast-2.rds.amazonaws.com)
   DB_PORT: "5432"
   DB_NAME: "vulnerable_bank"
   DEEPSEEK_API_KEY: "demo-key"

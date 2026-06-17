@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: vuln-bank
-          image: 364585378962.dkr.ecr.ap-northeast-2.amazonaws.com/vuln-bank-dev:latest
+          image: <YOUR_AWS_ACCOUNT_ID>.dkr.ecr.ap-northeast-2.amazonaws.com/vuln-bank-dev:latest  # TODO: AWS 계정 ID로 교체 (예: aws sts get-caller-identity --query Account)
           imagePullPolicy: Always
           ports:
             - name: http

@@ -10,8 +10,16 @@ variable "dev_zone_name" {
   default     = ""
 }
 
+variable "dev_certificate_arn" {
+  description = "Optional imported ACM certificate ARN (e.g. self-signed). Use when no real domain is available."
+  type        = string
+  default     = ""
+}
+
 locals {
   create_dev_dns = var.dev_domain_name != "" && var.dev_zone_name != ""
+  enable_https   = local.create_dev_dns || var.dev_certificate_arn != ""
+  https_cert_arn = local.create_dev_dns ? aws_acm_certificate_validation.dev[0].certificate_arn : var.dev_certificate_arn
 }
 
 data "aws_route53_zone" "dev" {

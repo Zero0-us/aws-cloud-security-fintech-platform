@@ -20,6 +20,8 @@ resource "aws_lb" "dev" {
   tags = {
     Name = "fin-dev-alb"
   }
+
+  depends_on = [aws_s3_bucket_policy.dev_log]
 }
 
 resource "aws_lb_target_group" "dev" {
@@ -50,9 +52,20 @@ resource "aws_lb_listener" "http" {
   port              = 80
   protocol          = "HTTP"
 
+  # [SN] 도메인·ACM 준비 시: HTTP 80 → HTTPS 301 리다이렉트
+  #       미설정 시: Target Group 으로 그대로 forward
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.dev.arn
+    type             = local.enable_https ? "redirect" : "forward"
+    target_group_arn = local.enable_https ? null : aws_lb_target_group.dev.arn
+
+    dynamic "redirect" {
+      for_each = local.enable_https ? [1] : []
+      content {
+        port        = "443"
+        protocol    = "HTTPS"
+        status_code = "HTTP_301"
+      }
+    }
   }
 }
 
