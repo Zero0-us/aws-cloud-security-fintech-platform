@@ -216,7 +216,7 @@
                                 <tr>
                                     <td>
                                         <div class="user-cell">
-                                            <span class="user-username">{{ user[1]|safe }}</span>
+                                            <span class="user-username">{{ user[1] }}</span>
                                             <span class="user-id">ID: {{ user[0] }}</span>
                                         </div>
                                     </td>
@@ -733,15 +733,13 @@
             return `${escapeHtml(username)} (${safeAccount})`;
         }
 
-        // Admin user search with XSS vulnerability
         function handleAdminSearch(query) {
             const searchInfo = document.getElementById('admin-search-info');
             const rows = document.querySelectorAll('tbody tr');
 
-            // XSS vulnerability: Reflect user input directly
             if (query && query.trim() !== '') {
                 searchInfo.style.display = 'block';
-                searchInfo.innerHTML = 'Searching for: <strong>' + query + '</strong> (XSS vulnerable)';
+                searchInfo.textContent = `Searching for: ${query}`;
             } else {
                 searchInfo.style.display = 'none';
             }
@@ -800,7 +798,7 @@
                 </div>
                 <div class="user-detail-row">
                     <span class="user-detail-label">Username:</span>
-                    <span class="user-detail-value">${user.username || 'N/A'}</span>
+                    <span class="user-detail-value">${escapeHtml(user.username || 'N/A')}</span>
                 </div>
                 <div class="user-detail-row">
                     <span class="user-detail-label">Account Number:</span>
@@ -818,7 +816,7 @@
                     <span class="user-detail-label">Bio:</span>
                 </div>
                 <div class="user-detail-bio">
-                    ${user.bio ? user.bio : '<em style="color: var(--text-4);">No bio provided</em>'}
+                    ${user.bio ? escapeHtml(user.bio) : '<em style="color: var(--text-4);">No bio provided</em>'}
                 </div>
                 <div class="user-modal-actions">
                     <form class="modal-delete-form" data-user-id="${user.id}">

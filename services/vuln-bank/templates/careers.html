@@ -210,17 +210,15 @@
             h.setAttribute('data-theme', n); localStorage.setItem('vb-theme', n);
         }
 
-        // Frontend search with XSS vulnerability
         function handleSearch(query, updateUrl = false) {
             const jobs = document.querySelectorAll('.job-opening-item');
             const searchInfo = document.getElementById('search-info');
             const noResults = document.getElementById('no-results');
             let visibleCount = 0;
 
-            // XSS vulnerability: Reflect user input directly without sanitization
             if (query && query.trim() !== '') {
                 searchInfo.style.display = 'block';
-                searchInfo.innerHTML = 'Searching for: <strong>' + query + '</strong>'; // XSS vulnerability here
+                searchInfo.textContent = `Searching for: ${query}`;
 
                 // Update URL parameter to hint at vulnerability
                 if (updateUrl) {

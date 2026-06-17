@@ -305,7 +305,7 @@ async function fetchMerchantPayments() {
         }
 
         renderMerchantPayments(data.payments || []);
-        updateMerchantStats(data.payments || [], data.debug_info);
+        updateMerchantStats(data.payments || []);
     } catch (error) {
         showMerchantMessage('Could not load payments');
         renderMerchantPayments([]);
@@ -337,7 +337,7 @@ function renderMerchantPayments(payments) {
     }).join('');
 }
 
-function updateMerchantStats(payments, debugInfo) {
+function updateMerchantStats(payments) {
     const completed = payments.filter(payment => (payment.payment_status || payment.status) === 'completed');
     const failed = payments.filter(payment => (payment.payment_status || payment.status) === 'failed');
     const completedVolume = completed.reduce((total, payment) => total + Number(payment.amount || 0), 0);
@@ -346,9 +346,7 @@ function updateMerchantStats(payments, debugInfo) {
     setText('paymentCount', payments.length);
     setText('failedCount', failed.length);
 
-    if (debugInfo && debugInfo.looked_up_by_merchant && debugInfo.looked_up_by_merchant.auth_method) {
-        setText('authMethod', debugInfo.looked_up_by_merchant.auth_method === 'api_key' ? 'API Key' : 'JWT');
-    }
+    setText('authMethod', getMerchantApiKey() ? 'API Key' : 'JWT');
 }
 
 function merchantLogout() {

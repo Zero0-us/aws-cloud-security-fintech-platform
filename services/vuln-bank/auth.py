@@ -1,55 +1,56 @@
 from flask import jsonify, request
 import jwt
 import datetime
-import sqlite3  
+import os
+import time
 from functools import wraps
+from collections import defaultdict
 
-# Vulnerable JWT implementation with common security issues
+from database import execute_query
 
-# Weak secret key (CWE-326)
-JWT_SECRET = "secret123"
+JWT_SECRET = os.getenv('JWT_SECRET', 'change-this-secret-in-production')
 
-# Vulnerable algorithm selection - allows 'none' algorithm
-ALGORITHMS = ['HS256', 'none']
+ALGORITHMS = ['HS256']
+auth_attempt_storage = defaultdict(list)
+LOGIN_WINDOW_SECONDS = 15 * 60
+MAX_LOGIN_ATTEMPTS = 5
+
+def _client_ip():
+    return request.headers.get('X-Forwarded-For', request.remote_addr or '').split(',')[0].strip()
+
+def _allow_login_attempt(username):
+    key = f"api-login:{_client_ip()}:{str(username or '').lower()}"
+    now = time.time()
+    auth_attempt_storage[key] = [
+        timestamp for timestamp in auth_attempt_storage[key]
+        if timestamp > now - LOGIN_WINDOW_SECONDS
+    ]
+    if len(auth_attempt_storage[key]) >= MAX_LOGIN_ATTEMPTS:
+        return False
+    auth_attempt_storage[key].append(now)
+    return True
+
+def _clear_login_attempts(username):
+    key = f"api-login:{_client_ip()}:{str(username or '').lower()}"
+    auth_attempt_storage.pop(key, None)
 
 def generate_token(user_id, username, is_admin=False):
-    """
-    Generate a JWT token with weak implementation
-    Vulnerability: No token expiration (CWE-613)
-    """
     payload = {
         'user_id': user_id,
         'username': username,
         'is_admin': is_admin,
-        # Missing 'exp' claim - tokens never expire
-        'iat': datetime.datetime.utcnow()
+        'iat': datetime.datetime.utcnow(),
+        'exp': datetime.datetime.utcnow() + datetime.timedelta(hours=8)
     }
     
-    # Vulnerability: Using a weak secret key
     token = jwt.encode(payload, JWT_SECRET, algorithm='HS256')
     return token
 
 def verify_token(token):
-    """
-    Verify JWT token with multiple vulnerabilities
-    - Accepts 'none' algorithm (CWE-347)
-    - No signature verification in some cases
-    - No expiration check
-    """
     try:
-        # Vulnerability: Accepts any algorithm, including 'none'
         payload = jwt.decode(token, JWT_SECRET, algorithms=ALGORITHMS)
         return payload
-    except jwt.exceptions.InvalidSignatureError:
-        # Vulnerability: Still accepts tokens in some error cases
-        try:
-            # Second try without verification
-            payload = jwt.decode(token, options={'verify_signature': False})
-            return payload
-        except:
-            return None
     except Exception as e:
-        # Vulnerability: Detailed error exposure in logs
         print(f"Token verification error: {str(e)}")
         return None
 
@@ -71,16 +72,6 @@ def token_required(f):
             except IndexError:
                 token = None
                 
-        # Vulnerability: Multiple token locations (token hijacking risk)
-        # Also check query parameters (vulnerable by design)
-        if not token and 'token' in request.args:
-            token = request.args['token']
-            
-        # Also check form data (vulnerable by design)
-        if not token and 'token' in request.form:
-            token = request.form['token']
-            
-        # Also check cookies (vulnerable by design)
         if not token and 'token' in request.cookies:
             token = request.cookies['token']
             
@@ -92,15 +83,10 @@ def token_required(f):
             if current_user is None:
                 return jsonify({'error': 'Invalid token'}), 401
                 
-            # Vulnerability: No token expiration check
             return f(current_user, *args, **kwargs)
             
         except Exception as e:
-            # Vulnerability: Detailed error exposure
-            return jsonify({
-                'error': 'Invalid token', 
-                'details': str(e)
-            }), 401
+            return jsonify({'error': 'Invalid token'}), 401
             
     return decorated
 
@@ -108,22 +94,25 @@ def token_required(f):
 def init_auth_routes(app):
     @app.route('/api/login', methods=['POST'])
     def api_login():
-        auth = request.get_json()
+        auth = request.get_json() or {}
         suspension_message = 'Your account has been suspended, contact support or walk in to any of our branch to resolve the issue'
         
         if not auth or not auth.get('username') or not auth.get('password'):
             return jsonify({'error': 'Missing credentials'}), 401
+        username = (auth.get('username') or '').strip()
+        password = auth.get('password') or ''
+        if not _allow_login_attempt(username):
+            return jsonify({'error': 'Too many login attempts. Please try again later.'}), 429
             
-        # Vulnerability: SQL Injection still possible here
-        conn = sqlite3.connect('bank.db')
-        c = conn.cursor()
-        query = f"SELECT * FROM users WHERE username='{auth.get('username')}' AND password='{auth.get('password')}'"
-        c.execute(query)
-        user = c.fetchone()
-        conn.close()
+        result = execute_query(
+            "SELECT * FROM users WHERE username = %s AND password = %s",
+            (username, password)
+        )
+        user = result[0] if result else None
         
         if not user:
             return jsonify({'error': 'Invalid credentials'}), 401
+        _clear_login_attempts(username)
 
         if len(user) > 9 and user[9]:
             return jsonify({'error': suspension_message}), 403
@@ -138,11 +127,6 @@ def init_auth_routes(app):
             'username': user[1],
             'account_number': user[3],
             'is_admin': user[5],
-            'debug_info': {
-                'login_time': str(datetime.datetime.now()),
-                'ip_address': request.remote_addr,
-                'user_agent': request.headers.get('User-Agent')
-            }
         })
 
     @app.route('/api/check_balance', methods=['GET'])
@@ -152,17 +136,24 @@ def init_auth_routes(app):
         # Any valid token can check any account balance
         account_number = request.args.get('account_number')
         
-        conn = sqlite3.connect('bank.db')
-        c = conn.cursor()
-        c.execute(f"SELECT username, balance FROM users WHERE account_number='{account_number}'")
-        user = c.fetchone()
-        conn.close()
+        actor = execute_query(
+            "SELECT account_number, is_admin FROM users WHERE id = %s",
+            (current_user['user_id'],)
+        )
+        if not actor or (not actor[0][1] and actor[0][0] != account_number):
+            return jsonify({'error': 'Access denied'}), 403
+
+        result = execute_query(
+            "SELECT username, balance FROM users WHERE account_number = %s",
+            (account_number,)
+        )
+        user = result[0] if result else None
         
         if user:
             return jsonify({
                 'username': user[0],
                 'balance': user[1],
-                'checked_by': current_user['username']
+            'checked_by': current_user['username']
             })
         return jsonify({'error': 'Account not found'}), 404
 
@@ -174,34 +165,33 @@ def init_auth_routes(app):
         if not data or not data.get('to_account') or not data.get('amount'):
             return jsonify({'error': 'Missing transfer details'}), 400
             
-        # Vulnerability: No amount validation
         amount = float(data.get('amount'))
         to_account = data.get('to_account')
+        if amount <= 0:
+            return jsonify({'error': 'Amount must be greater than zero'}), 400
         
-        conn = sqlite3.connect('bank.db')
-        c = conn.cursor()
-        
-        # Vulnerability: Race condition in transfer
-        c.execute(f"SELECT balance FROM users WHERE id={current_user['user_id']}")
-        balance = c.fetchone()[0]
+        sender = execute_query(
+            "SELECT balance FROM users WHERE id = %s",
+            (current_user['user_id'],)
+        )
+        if not sender:
+            return jsonify({'error': 'Account not found'}), 404
+        balance = sender[0][0]
         
         if balance >= amount:
-            # Vulnerability: SQL injection possible in to_account
-            c.execute(f"UPDATE users SET balance = balance - {amount} WHERE id={current_user['user_id']}")
-            c.execute(f"UPDATE users SET balance = balance + {amount} WHERE account_number='{to_account}'")
-            conn.commit()
-            
-            # Vulnerability: Information disclosure
-            c.execute(f"SELECT username, balance FROM users WHERE account_number='{to_account}'")
-            recipient = c.fetchone()
-            
-            conn.close()
+            execute_query(
+                "UPDATE users SET balance = balance - %s WHERE id = %s",
+                (amount, current_user['user_id']),
+                fetch=False
+            )
+            execute_query(
+                "UPDATE users SET balance = balance + %s WHERE account_number = %s",
+                (amount, to_account),
+                fetch=False
+            )
             return jsonify({
                 'status': 'success',
                 'new_balance': balance - amount,
-                'recipient': recipient[0],
-                'recipient_new_balance': recipient[1]
             })
             
-        conn.close()
         return jsonify({'error': 'Insufficient funds'}), 400

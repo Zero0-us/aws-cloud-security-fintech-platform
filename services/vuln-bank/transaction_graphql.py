@@ -43,7 +43,8 @@ class TransactionSummaryType(graphene.ObjectType):
 
 def _load_user_actor(user_id):
     rows = execute_query(
-        f"SELECT id, username, account_number, is_admin FROM users WHERE id = {user_id}"
+        "SELECT id, username, account_number, is_admin FROM users WHERE id = %s",
+        (user_id,)
     )
 
     if not rows:
@@ -75,7 +76,8 @@ def _resolve_scope(actor, requested_account_number):
 
 def _load_actor_by_account_number(account_number):
     rows = execute_query(
-        f"SELECT id, username, account_number, is_admin FROM users WHERE account_number = '{account_number}'"
+        "SELECT id, username, account_number, is_admin FROM users WHERE account_number = %s",
+        (account_number,)
     )
     if not rows:
         return None
@@ -103,10 +105,11 @@ def _load_transactions(scoped_account_number):
     """
 
     if scoped_account_number:
-        query += f" WHERE from_account = '{scoped_account_number}' OR to_account = '{scoped_account_number}'"
+        query += " WHERE from_account = %s OR to_account = %s"
 
     query += " ORDER BY timestamp DESC"
-    return execute_query(query)
+    params = (scoped_account_number, scoped_account_number) if scoped_account_number else None
+    return execute_query(query, params)
 
 
 def _load_account_name_map():
@@ -151,12 +154,14 @@ def _load_lending_and_bill_metrics(scoped_user_id):
         WHERE 1 = 1
     """
 
+    params = None
     if scoped_user_id is not None:
-        loan_query += f" WHERE user_id = {scoped_user_id}"
-        bill_query += f" AND bp.user_id = {scoped_user_id}"
+        loan_query += " WHERE user_id = %s"
+        bill_query += " AND bp.user_id = %s"
+        params = (scoped_user_id,)
 
-    loan_metrics = execute_query(loan_query)[0]
-    bill_metrics = execute_query(bill_query)[0]
+    loan_metrics = execute_query(loan_query, params)[0]
+    bill_metrics = execute_query(bill_query, params)[0]
 
     return {
         'total_loans_given': round(_coerce_finite_float(loan_metrics[0]), 2),

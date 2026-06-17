@@ -1,6 +1,15 @@
 // ================================================
 // TOAST NOTIFICATIONS
 // ================================================
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function showToast(type, title, message, duration = 5000) {
     // Check if any modal is open
     const openModal = document.querySelector('.modal[style*="display: flex"], .modal[style*="display:block"]');
@@ -28,6 +37,8 @@ function showToast(type, title, message, duration = 5000) {
 
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
+    const safeTitle = escapeHtml(title);
+    const safeMessage = escapeHtml(message);
 
     const icons = {
         success: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>',
@@ -38,8 +49,8 @@ function showToast(type, title, message, duration = 5000) {
     toast.innerHTML = `
         <div class="toast-icon">${icons[type] || icons.success}</div>
         <div class="toast-content">
-            <div class="toast-title">${title}</div>
-            <div class="toast-message">${message}</div>
+            <div class="toast-title">${safeTitle}</div>
+            <div class="toast-message">${safeMessage}</div>
         </div>
         <button class="toast-close" onclick="dismissToast(this.parentElement)" aria-label="Close notification">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -314,7 +325,7 @@ async function handleProfileUpload(event) {
     }
 }
 
-// Import profile picture from URL (Intentionally Vulnerable to SSRF)
+// Import profile picture from a validated public URL
 async function handleProfileUrlImport() {
     const imageUrl = prompt('Enter image URL to import as your profile picture:');
     if (!imageUrl) return;
@@ -345,7 +356,6 @@ async function handleProfileUrlImport() {
     }
 }
 
-// Update user bio (Stored XSS vulnerability - no sanitization on display)
 async function handleBioUpdate(event) {
     event.preventDefault();
 
@@ -364,10 +374,9 @@ async function handleBioUpdate(event) {
 
         const data = await response.json();
         if (data.status === 'success') {
-            // Update the bio display immediately with user input (XSS vulnerability)
             const bioDisplay = document.getElementById('user-bio-display');
             if (bioDisplay) {
-                bioDisplay.innerHTML = bio; // Direct innerHTML assignment - XSS!
+                bioDisplay.textContent = data.bio || bio;
             }
 
             document.getElementById('bio-message').innerText = 'Bio updated successfully!';
@@ -401,22 +410,22 @@ async function fetchTransactions() {
                 return;
             }
             
-            // Vulnerability: innerHTML used with unsanitized data
             const transactionHtml = data.transactions.map(t => {
                 const isOutgoing = t.from_account === accountNumber;
                 const transactionType = isOutgoing ? 'sent' : 'received';
+                const counterparty = isOutgoing ? t.to_account : t.from_account;
                 
                 return `
                     <div class="transaction-item ${transactionType}">
                         <div class="transaction-details">
                             <div class="transaction-account">
-                                ${isOutgoing ? 'To: ' + t.to_account : 'From: ' + t.from_account}
+                                ${isOutgoing ? 'To: ' : 'From: '}${escapeHtml(counterparty)}
                             </div>
-                            <div class="transaction-date">${t.timestamp}</div>
-                            ${t.description ? `<div class="transaction-description">${t.description}</div>` : ''}
+                            <div class="transaction-date">${escapeHtml(t.timestamp)}</div>
+                            ${t.description ? `<div class="transaction-description">${escapeHtml(t.description)}</div>` : ''}
                         </div>
                         <div class="transaction-amount ${transactionType}">
-                            ${isOutgoing ? '-' : '+'}$${Math.abs(t.amount)}
+                            ${isOutgoing ? '-' : '+'}$${Math.abs(Number(t.amount) || 0)}
                         </div>
                     </div>
                 `;
@@ -503,28 +512,27 @@ function renderVirtualCards() {
         return;
     }
     
-    // Vulnerability: XSS possible in card rendering
     container.innerHTML = virtualCards.map(card => `
-        <div class="virtual-card ${String(card.card_type || '').toLowerCase()} ${card.is_frozen ? 'frozen' : ''}" id="card-${card.id}">
+        <div class="virtual-card ${escapeHtml(String(card.card_type || '').toLowerCase())} ${card.is_frozen ? 'frozen' : ''}" id="card-${Number(card.id)}">
             <div class="card-topline">
-                <div class="card-type">${card.card_type.toUpperCase()}</div>
-                <div class="card-currency-badge">${card.currency || 'USD'}</div>
+                <div class="card-type">${escapeHtml(String(card.card_type || '').toUpperCase())}</div>
+                <div class="card-currency-badge">${escapeHtml(card.currency || 'USD')}</div>
             </div>
-            <div class="card-number">${formatCardNumber(card.card_number)}</div>
+            <div class="card-number">${escapeHtml(formatCardNumber(card.card_number))}</div>
             <div class="card-details">
-                <div>Exp: ${card.expiry_date}</div>
-                <div>CVV: ${card.cvv}</div>
+                <div>Exp: ${escapeHtml(card.expiry_date)}</div>
+                <div>CVV: ${escapeHtml(card.cvv)}</div>
             </div>
             <div class="card-balance-lines">
                 <div><span>Limit</span>${formatCurrencyAmount(card.limit, card.currency)}</div>
                 <div><span>Balance</span>${formatCurrencyAmount(card.balance, card.currency)}</div>
             </div>
             <div class="card-actions">
-                <button onclick="showFundCardModal(${card.id})">Fund</button>
-                <button onclick="toggleCardFreeze(${card.id})">${card.is_frozen ? 'Unfreeze' : 'Freeze'}</button>
-                <button onclick="showCardDetails(${card.id})">Details</button>
-                <button onclick="showTransactionHistory(${card.id})">History</button>
-                <button onclick="showUpdateLimit(${card.id})">Update Limit</button>
+                <button onclick="showFundCardModal(${Number(card.id)})">Fund</button>
+                <button onclick="toggleCardFreeze(${Number(card.id)})">${card.is_frozen ? 'Unfreeze' : 'Freeze'}</button>
+                <button onclick="showCardDetails(${Number(card.id)})">Details</button>
+                <button onclick="showTransactionHistory(${Number(card.id)})">History</button>
+                <button onclick="showUpdateLimit(${Number(card.id)})">Update Limit</button>
             </div>
         </div>
     `).join('');
@@ -555,23 +563,23 @@ function showCardDetails(cardId) {
     content.innerHTML = `
         <div class="form-group">
             <label>Card Number</label>
-            <p>${formatCardNumber(card.card_number)}</p>
+            <p>${escapeHtml(formatCardNumber(card.card_number))}</p>
         </div>
         <div class="form-group">
             <label>CVV</label>
-            <p>${card.cvv}</p>
+            <p>${escapeHtml(card.cvv)}</p>
         </div>
         <div class="form-group">
             <label>Expiry Date</label>
-            <p>${card.expiry_date}</p>
+            <p>${escapeHtml(card.expiry_date)}</p>
         </div>
         <div class="form-group">
             <label>Card Type</label>
-            <p>${card.card_type}</p>
+            <p>${escapeHtml(card.card_type)}</p>
         </div>
         <div class="form-group">
             <label>Currency</label>
-            <p>${card.currency || 'USD'}</p>
+            <p>${escapeHtml(card.currency || 'USD')}</p>
         </div>
         <div class="form-group">
             <label>Current Limit</label>
@@ -646,7 +654,7 @@ function showFundCardModal(cardId) {
     document.getElementById('fund_card_id').value = cardId;
     document.getElementById('fund_amount').value = '';
     document.getElementById('fundCardSummary').textContent =
-        `${(card.currency || 'USD')} ${card.card_type} card ending in ${card.card_number.slice(-4)} | ` +
+        `${(card.currency || 'USD')} ${card.card_type} card ending in ${String(card.card_number).slice(-4)} | ` +
         `Balance ${formatCurrencyAmount(card.balance, card.currency)} | Limit ${formatCurrencyAmount(card.limit, card.currency)}`;
     updateFundingPreview();
     modal.style.display = 'flex';
@@ -756,8 +764,8 @@ async function showTransactionHistory(cardId) {
                     ${data.transactions.map(t => `
                         <div class="transaction-item">
                             <div class="transaction-details">
-                                <div class="transaction-account">${t.merchant}</div>
-                                <div class="transaction-date">${new Date(t.timestamp).toLocaleString()}</div>
+                                <div class="transaction-account">${escapeHtml(t.merchant)}</div>
+                                <div class="transaction-date">${escapeHtml(new Date(t.timestamp).toLocaleString())}</div>
                             </div>
                             <div class="transaction-amount">${formatCurrencyAmount(t.amount, t.currency)}</div>
                         </div>
@@ -855,11 +863,10 @@ async function loadBillCategories() {
         
         if (data.status === 'success') {
             const select = document.getElementById('billCategory');
-            // Vulnerability: XSS possible in category name and description
             select.innerHTML = `
                 <option value="">Select Category</option>
                 ${data.categories.map(cat => `
-                    <option value="${cat.id}">${cat.name}</option>
+                    <option value="${Number(cat.id)}">${escapeHtml(cat.name)}</option>
                 `).join('')}
             `;
         }
@@ -902,10 +909,10 @@ async function loadBillers(categoryId) {
             select.innerHTML = `
                 <option value="">Select Biller</option>
                 ${uniqueBillers.map(biller => `
-                    <option value="${biller.id}" 
-                            data-min="${biller.minimum_amount}"
-                            data-max="${biller.maximum_amount || ''}"
-                    >${biller.name}</option>
+                    <option value="${Number(biller.id)}"
+                            data-min="${Number(biller.minimum_amount) || 0}"
+                            data-max="${Number(biller.maximum_amount) || ''}"
+                    >${escapeHtml(biller.name)}</option>
                 `).join('')}
             `;
             select.disabled = false;
@@ -948,9 +955,9 @@ async function loadVirtualCardsForPayment() {
             select.innerHTML = `
                 <option value="">Select Card</option>
                 ${data.cards.filter(card => !card.is_frozen).map(card => `
-                    <option value="${card.id}">
-                        Card ending in ${card.card_number.slice(-4)} 
-                        (${card.currency}: ${formatCurrencyAmount(card.balance, card.currency)})
+                    <option value="${Number(card.id)}">
+                        Card ending in ${escapeHtml(String(card.card_number).slice(-4))}
+                        (${escapeHtml(card.currency)}: ${escapeHtml(formatCurrencyAmount(card.balance, card.currency))})
                     </option>
                 `).join('')}
             `;
@@ -1024,22 +1031,21 @@ async function loadPaymentHistory() {
                 return;
             }
 
-            // Vulnerability: XSS possible in payment details
             container.innerHTML = data.payments.map(payment => `
                 <div class="payment-item">
                     <div class="payment-header">
-                        <div class="payment-amount">$${payment.amount}</div>
-                        <div class="payment-status">${payment.status}</div>
+                        <div class="payment-amount">$${Number(payment.amount) || 0}</div>
+                        <div class="payment-status">${escapeHtml(payment.status)}</div>
                     </div>
                     <div class="payment-details">
-                        <div>Biller: ${payment.biller_name}</div>
-                        <div>Category: ${payment.category_name}</div>
-                        <div>Payment Method: ${payment.payment_method}
-                            ${payment.card_number ? ` (Card ending in ${payment.card_number.slice(-4)})` : ''}
+                        <div>Biller: ${escapeHtml(payment.biller_name)}</div>
+                        <div>Category: ${escapeHtml(payment.category_name)}</div>
+                        <div>Payment Method: ${escapeHtml(payment.payment_method)}
+                            ${payment.card_number ? ` (Card ending in ${escapeHtml(String(payment.card_number).slice(-4))})` : ''}
                         </div>
-                        <div>Reference: ${payment.reference}</div>
-                        <div>Date: ${new Date(payment.created_at).toLocaleString()}</div>
-                        ${payment.description ? `<div>Description: ${payment.description}</div>` : ''}
+                        <div>Reference: ${escapeHtml(payment.reference)}</div>
+                        <div>Date: ${escapeHtml(new Date(payment.created_at).toLocaleString())}</div>
+                        ${payment.description ? `<div>Description: ${escapeHtml(payment.description)}</div>` : ''}
                     </div>
                 </div>
             `).join('');
