@@ -12,7 +12,8 @@ DB_CONFIG = {
     'user': os.getenv('DB_USER', 'postgres'),
     'password': os.getenv('DB_PASSWORD', 'postgres'),  # Hardcoded password in default value
     'host': os.getenv('DB_HOST', 'localhost'),
-    'port': os.getenv('DB_PORT', '5432')
+    'port': os.getenv('DB_PORT', '5432'),
+    'sslmode': os.getenv('DB_SSLMODE', 'require'),  # [SN] RDS SSL 연결 강제
 }
 
 # Create a connection pool
@@ -115,12 +116,18 @@ def init_db():
             try:
                 cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT")
             except Exception:
-                pass  # Column already exists or error adding it
+                pass
 
             try:
                 cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN DEFAULT FALSE")
             except Exception:
-                pass  # Column already exists or error adding it
+                pass
+
+            try:
+                # [PR] 이메일 발송을 위한 컬럼 추가 (기존 사용자는 NULL → dev fallback)
+                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT")
+            except Exception:
+                pass
             
             # Create loans table
             cursor.execute('''

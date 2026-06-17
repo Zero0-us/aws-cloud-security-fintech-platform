@@ -1,4 +1,4 @@
-﻿from flask import Flask, render_template, request, redirect, url_for, jsonify, make_response, session
+from flask import Flask, render_template, request, redirect, url_for, jsonify, make_response, session
 from datetime import datetime, timedelta
 import random
 import string
@@ -16,16 +16,28 @@ from database import (
     execute_query,
     execute_transaction,
     check_database_connection,
+    get_connection,
+    return_connection,
 )
 from ai_agent_deepseek import ai_agent
 from transaction_graphql import transaction_graphql_schema
 from merchant_payments import init_merchant_payment_routes
+import captcha_service
+import email_service
+import rate_limiter
 import time
 from functools import wraps
 from collections import defaultdict
 import requests
 from urllib.parse import urlparse
 import platform
+import secrets
+import hashlib
+import hmac
+import math
+import ipaddress
+import socket
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 # Load environment variables
 load_dotenv()
@@ -34,11 +46,56 @@ load_dotenv()
 app = Flask(__name__)
 CORS(app)
 
-# [EP/IL] Server ?ㅻ뜑 ?쒓굅 ??Werkzeug 踰꾩쟾 ???꾨젅?꾩썙???뺣낫 ?몄텧 諛⑹?
+# [SN] ALB(프록시) 뒤에서 X-Forwarded-* 헤더 신뢰 (신뢰 홉: 1)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
+
+# [SN] FORCE_HTTPS: ALB 443 리스너 준비 완료 후 환경변수 FORCE_HTTPS=true 로 활성화.
+# 주의: ALB HTTPS 리스너 없이 활성화하면 HTTP→HTTPS 무한 리다이렉트 발생.
+FORCE_HTTPS = os.getenv('FORCE_HTTPS', 'false').lower() == 'true'
+
+@app.before_request
+def enforce_https():
+    if FORCE_HTTPS and request.headers.get('X-Forwarded-Proto', 'https') == 'http':
+        return redirect(request.url.replace('http://', 'https://'), 301)
+
+@app.before_request
+def _csrf_protect():
+    """[CF] CSRF 방어: 쿠키 기반 요청에 Double Submit Cookie 검증"""
+    if request.method not in ('POST', 'PUT', 'DELETE', 'PATCH'):
+        return
+    _CSRF_EXEMPT = frozenset({
+        '/login', '/register',
+        '/forgot-password', '/reset-password',
+        '/api/login',
+        '/api/v1/forgot-password', '/api/v2/forgot-password', '/api/v3/forgot-password',
+        '/api/v1/reset-password', '/api/v2/reset-password', '/api/v3/reset-password',
+        '/api/v3/captcha',
+    })
+    if request.path in _CSRF_EXEMPT:
+        return
+    # Authorization: Bearer 방식은 브라우저가 자동 전송 불가 → CSRF 위협 없음
+    if request.headers.get('Authorization', '').startswith('Bearer '):
+        return
+    # 쿠키 기반 요청 → Double Submit Cookie 검증
+    if request.cookies.get('token'):
+        header_csrf = request.headers.get('X-CSRF-Token', '')
+        cookie_csrf = request.cookies.get('csrf_token', '')
+        if not header_csrf or not cookie_csrf:
+            return jsonify({'status': 'error', 'message': 'CSRF token missing'}), 403
+        if not hmac.compare_digest(header_csrf, cookie_csrf):
+            return jsonify({'status': 'error', 'message': 'CSRF token invalid'}), 403
+
+# [EP/IL] Server 헤더 제거 — Werkzeug 버전 등 프레임워크 정보 노출 방지
 @app.after_request
 def set_security_headers(response):
     response.headers.pop('Server', None)
     response.headers['X-Content-Type-Options'] = 'nosniff'
+    # [SN] 보안 응답 헤더 추가
+    response.headers['X-Frame-Options'] = 'SAMEORIGIN'
+    # [SN] HSTS는 ALB 443 리스너가 활성화된 경우(FORCE_HTTPS=true)에만 전송
+    # ALB HTTPS 없이 HSTS를 보내면 HTTP 전용 환경에서 브라우저가 영구 잠길 수 있음
+    if FORCE_HTTPS:
+        response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
     return response
 
 # [EP] 而ㅼ뒪? ?먮윭 ?몃뱾????湲곕낯 Werkzeug ?먮윭 ?섏씠吏 諛??ㅽ깮 ?몃젅?댁뒪 ?몄텧 諛⑹?
@@ -52,6 +109,9 @@ def internal_server_error(e):
 
 # Initialize database connection pool
 init_connection_pool()
+
+# [PV] 단건 송금 상한: 서버 측 비즈니스 규칙 (클라이언트 입력 무관)
+MAX_TRANSFER_AMOUNT = 10_000_000
 
 SWAGGER_URL = '/api/docs'
 API_URL = '/static/openapi.json'
@@ -80,6 +140,25 @@ AUTHENTICATED_LIMIT = 10   # requests per user per window
 # In-memory rate limiting storage
 # Format: {key: [(timestamp, request_count), ...]}
 rate_limit_storage = defaultdict(list)
+
+# [PR] 비밀번호 재설정 Rate Limit 저장소 (멀티 프로세스 환경에서는 Redis 권장)
+_reset_req_store = defaultdict(list)   # {ip: [timestamp, ...]}
+_reset_fail_store = defaultdict(list)  # {"username:ip": [timestamp, ...]}
+_RESET_REQ_LIMIT = 5        # IP당 최대 요청 수 (창 내)
+_RESET_REQ_WINDOW = 15 * 60    # 15분
+_RESET_FAIL_LIMIT = 5       # 계정+IP당 최대 실패 수
+_RESET_FAIL_WINDOW = 30 * 60   # 30분
+_RESET_TOKEN_TTL = 15 * 60     # 토큰 유효 시간 15분
+
+def _reset_rate_check(store, key, limit, window):
+    """Rate Limit 확인 (기록 없음). True=허용, False=차단."""
+    now = time.time()
+    store[key] = [t for t in store[key] if t > now - window]
+    return len(store[key]) < limit
+
+def _reset_rate_record(store, key):
+    """이벤트 기록."""
+    store[key].append(time.time())
 
 CARD_CURRENCY_RATES = {
     'USD': {'rate': 1.0, 'symbol': '$', 'precision': 2},
@@ -267,6 +346,50 @@ def ai_rate_limit(f):
 UPLOAD_FOLDER = 'static/uploads'
 if not os.path.exists(UPLOAD_FOLDER):
     os.makedirs(UPLOAD_FOLDER)
+
+# [SF] SSRF 방어: 차단할 사설/예약/링크로컬 IP 대역
+_BLOCKED_NETWORKS = [
+    ipaddress.ip_network('127.0.0.0/8'),      # 루프백
+    ipaddress.ip_network('10.0.0.0/8'),       # RFC1918 사설
+    ipaddress.ip_network('172.16.0.0/12'),    # RFC1918 사설
+    ipaddress.ip_network('192.168.0.0/16'),   # RFC1918 사설
+    ipaddress.ip_network('169.254.0.0/16'),   # 링크로컬 / AWS IMDS
+    ipaddress.ip_network('0.0.0.0/8'),        # "this" 네트워크
+    ipaddress.ip_network('100.64.0.0/10'),    # Shared Address Space (RFC6598)
+    ipaddress.ip_network('::1/128'),          # IPv6 루프백
+    ipaddress.ip_network('fc00::/7'),         # IPv6 ULA
+    ipaddress.ip_network('fe80::/10'),        # IPv6 링크로컬
+]
+
+def _is_safe_url(url: str):
+    """URL의 SSRF 안전성을 검증한다. 반환: (safe: bool, reason: str|None)"""
+    try:
+        parsed = urlparse(url)
+        # [SF] 스킴 화이트리스트: http/https 만 허용
+        if parsed.scheme not in ('http', 'https'):
+            return False, 'URL scheme not allowed'
+        host = parsed.hostname
+        if not host:
+            return False, 'No host in URL'
+        # [SF] DNS 해석 후 IP 검증 (DNS Rebinding 1차 방어: resolve → check)
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except OSError:
+            return False, 'Host resolution failed'
+        if not infos:
+            return False, 'Host resolution returned no results'
+        for info in infos:
+            raw_ip = info[4][0]
+            try:
+                ip = ipaddress.ip_address(raw_ip)
+            except ValueError:
+                continue
+            for net in _BLOCKED_NETWORKS:
+                if ip in net:
+                    return False, 'URL resolves to a blocked IP range'
+        return True, None
+    except Exception:
+        return False, 'URL validation error'
 
 def generate_account_number():
     return ''.join(random.choices(string.digits, k=10))
@@ -490,8 +613,13 @@ def login():
                         'login_time': str(datetime.now())
                     }
                 }))
-                # [CF] SameSite=Lax ?곸슜 ???щ줈?ㅼ궗?댄듃 ?붿껌 ??荑좏궎 ?먮룞 ?꾩넚 李⑤떒
-                response.set_cookie('token', token, httponly=True, secure=os.getenv('AUTH_COOKIE_SECURE', 'false').lower() == 'true', samesite='Lax', max_age=int(os.getenv('JWT_TTL_SECONDS', '3600')))
+                # [CF/SN] HttpOnly, SameSite, Secure 속성 강제
+                # Secure 플래그는 HTTPS 환경에서만 활성화 — HTTP에서 true로 고정하면 브라우저가 쿠키를 drop
+                response.set_cookie('token', token, httponly=True, samesite='Lax', secure=FORCE_HTTPS,
+                                    max_age=int(os.getenv('JWT_TTL_SECONDS', '3600')))
+                # [CF] Double Submit Cookie: CSRF 토큰 — JS가 읽어 X-CSRF-Token 헤더로 전송
+                response.set_cookie('csrf_token', secrets.token_urlsafe(32),
+                                    httponly=False, samesite='Lax', secure=FORCE_HTTPS)
                 return response
             
             # Vulnerability: Username enumeration
@@ -582,70 +710,131 @@ def check_balance(account_number):
 @token_required
 def transfer(current_user):
     try:
-        # [CF] CSRF 諛⑹뼱: Origin/Referer 寃利???? ?꾨찓???낆꽦 ?섏씠吏???↔툑 ?붿껌 李⑤떒
-        origin = request.headers.get('Origin', '')
-        referer = request.headers.get('Referer', '')
-        host = request.host
-        if origin and host not in origin:
-            return jsonify({'error': 'Request origin not allowed'}), 403
-        if not origin and referer and host not in referer:
-            return jsonify({'error': 'Request origin not allowed'}), 403
-
         data = request.get_json()
-        # Vulnerability: No input validation on amount
-        # Vulnerability: Negative amounts allowed
-        amount = float(data.get('amount'))
+
+        # [CF] 중요 거래 재인증: 송금 전 비밀번호 확인
+        confirm_password = (data or {}).get('confirm_password', '')
+        if not confirm_password:
+            return jsonify({'status': 'error', 'message': 'Password confirmation required'}), 400
+        reauth = execute_query(
+            "SELECT id FROM users WHERE id = %s AND password = %s",
+            (current_user['user_id'], confirm_password)
+        )
+        if not reauth:
+            return jsonify({'status': 'error', 'message': 'Password confirmation failed'}), 403
+
+        # [PV] 타입 검증: amount 가 숫자로 변환 가능한지 확인
+        raw_amount = data.get('amount')
+        try:
+            amount = float(raw_amount)
+        except (TypeError, ValueError):
+            app.logger.warning(
+                f"[PV] 비정상 송금 시도 (타입 오류): user_id={current_user['user_id']}, amount={raw_amount!r}"
+            )
+            return jsonify({'status': 'error', 'message': 'Invalid transfer request'}), 400
+
+        # [PV] 유한수 검증 (NaN, Infinity 거부)
+        if not math.isfinite(amount):
+            app.logger.warning(
+                f"[PV] 비정상 송금 시도 (비유한수): user_id={current_user['user_id']}, amount={amount}"
+            )
+            return jsonify({'status': 'error', 'message': 'Invalid transfer request'}), 400
+
+        # [PV] 양수 강제 (0 이하, 음수 모두 거부)
+        if amount <= 0:
+            app.logger.warning(
+                f"[PV] 비정상 송금 시도 (0 이하): user_id={current_user['user_id']}, amount={amount}"
+            )
+            return jsonify({'status': 'error', 'message': 'Invalid transfer request'}), 400
+
+        # [PV] 상한 검증: 단건 한도 초과 차단
+        if amount > MAX_TRANSFER_AMOUNT:
+            app.logger.warning(
+                f"[PV] 비정상 송금 시도 (상한 초과): user_id={current_user['user_id']}, amount={amount}"
+            )
+            return jsonify({'status': 'error', 'message': 'Transfer amount exceeds the maximum limit'}), 400
+
         to_account = data.get('to_account')
-        
-        # Get sender's account number
-        # Race condition vulnerability in checking balance
-        sender_data = execute_query(
-            "SELECT account_number, balance FROM users WHERE id = %s",
-            (current_user['user_id'],)
-        )[0]
-        
-        from_account = sender_data[0]
-        balance = float(sender_data[1])
-        
-        if balance >= abs(amount):  # Check against absolute value of amount
-            try:
-                # Vulnerability: Negative transfers possible
-                # Vulnerability: No transaction atomicity
-                queries = [
-                    (
-                        "UPDATE users SET balance = balance - %s WHERE id = %s",
-                        (amount, current_user['user_id'])
-                    ),
-                    (
-                        "UPDATE users SET balance = balance + %s WHERE account_number = %s",
-                        (amount, to_account)
-                    ),
-                    (
-                        """INSERT INTO transactions 
-                           (from_account, to_account, amount, transaction_type, description)
-                           VALUES (%s, %s, %s, %s, %s)""",
-                        (from_account, to_account, amount, 'transfer', 
-                         data.get('description', 'Transfer'))
+
+        # [PV] 동시성 방어: SELECT FOR UPDATE로 송신자 행을 잠근 뒤
+        # 조건부 UPDATE(balance >= amount)로 차감 — 이중 출금(race condition) 방지
+        conn = None
+        try:
+            conn = get_connection()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT account_number, balance FROM users WHERE id = %s FOR UPDATE",
+                    (current_user['user_id'],)
+                )
+                sender_row = cur.fetchone()
+                from_account = sender_row[0]
+                balance = float(sender_row[1])
+
+                if from_account == to_account:
+                    conn.rollback()
+                    return jsonify({'status': 'error', 'message': 'Invalid transfer request'}), 400
+
+                cur.execute(
+                    "SELECT id FROM users WHERE account_number = %s",
+                    (to_account,)
+                )
+                if not cur.fetchone():
+                    conn.rollback()
+                    return jsonify({'status': 'error', 'message': 'Recipient account not found'}), 400
+
+                # 조건부 차감: 잔액 부족이면 rowcount=0 → 롤백 (동시 요청에도 안전)
+                cur.execute(
+                    "UPDATE users SET balance = balance - %s WHERE id = %s AND balance >= %s",
+                    (amount, current_user['user_id'], amount)
+                )
+                if cur.rowcount == 0:
+                    conn.rollback()
+                    app.logger.warning(
+                        f"[PV] 잔액 부족 송금 차단: user_id={current_user['user_id']}, "
+                        f"balance={balance}, amount={amount}"
                     )
-                ]
-                execute_transaction(queries)
-                
-                return jsonify({
-                    'status': 'success',
-                    'message': 'Transfer Completed',
-                    'new_balance': balance - amount
-                })
-                
-            except Exception as e:
-                return jsonify({
-                    'status': 'error',
-                    'message': str(e)
-                }), 500
-        else:
+                    return jsonify({'status': 'error', 'message': 'Insufficient funds'}), 400
+
+                # [PV] 거래 후 불변 조건: 차감 결과 잔액이 0 이상인지 DB에서 재확인
+                cur.execute(
+                    "SELECT balance FROM users WHERE id = %s",
+                    (current_user['user_id'],)
+                )
+                post_balance = float(cur.fetchone()[0])
+                if post_balance < 0:
+                    conn.rollback()
+                    app.logger.error(
+                        f"[PV] 불변 조건 위반 — 잔액 음수 감지: user_id={current_user['user_id']}, "
+                        f"post_balance={post_balance}"
+                    )
+                    return jsonify({'status': 'error', 'message': 'Transaction integrity check failed'}), 500
+
+                cur.execute(
+                    "UPDATE users SET balance = balance + %s WHERE account_number = %s",
+                    (amount, to_account)
+                )
+                cur.execute(
+                    """INSERT INTO transactions
+                       (from_account, to_account, amount, transaction_type, description)
+                       VALUES (%s, %s, %s, %s, %s)""",
+                    (from_account, to_account, amount, 'transfer',
+                     data.get('description', 'Transfer'))
+                )
+                conn.commit()
+
             return jsonify({
-                'status': 'error',
-                'message': 'Insufficient funds'
-            }), 400
+                'status': 'success',
+                'message': 'Transfer Completed',
+                'new_balance': post_balance
+            })
+
+        except Exception as e:
+            if conn:
+                conn.rollback()
+            return jsonify({'status': 'error', 'message': str(e)}), 500
+        finally:
+            if conn:
+                return_connection(conn)
             
     except Exception as e:
         return jsonify({
@@ -750,7 +939,7 @@ def upload_profile_picture(current_user):
             'file_path': file_path  # Vulnerability: Information disclosure
         }), 500
 
-# Upload profile picture by URL (Intentionally Vulnerable to SSRF)
+# Upload profile picture by URL
 @app.route('/upload_profile_picture_url', methods=['POST'])
 @token_required
 def upload_profile_picture_url(current_user):
@@ -761,27 +950,48 @@ def upload_profile_picture_url(current_user):
         if not image_url:
             return jsonify({'status': 'error', 'message': 'image_url is required'}), 400
 
-        # Vulnerabilities:
-        # - No URL scheme/host allowlist (SSRF)
-        # - SSL verification disabled
-        # - Follows redirects
-        # - No content-type or size validation
-        resp = requests.get(image_url, timeout=10, allow_redirects=True, verify=False)
-        if resp.status_code >= 400:
-            return jsonify({'status': 'error', 'message': f'Failed to fetch URL: HTTP {resp.status_code}'}), 400
+        # [SF] URL 검증: 스킴 화이트리스트 + DNS 해석 후 IP 대역 차단
+        safe, reason = _is_safe_url(image_url)
+        if not safe:
+            app.logger.warning(
+                f"[SF] SSRF 시도 차단: user_id={current_user['user_id']}, reason={reason}"
+            )
+            return jsonify({'status': 'error', 'message': 'Invalid or disallowed URL'}), 400
 
-        # Derive filename from URL path (user-controlled)
+        # [SF] 리다이렉트 비활성화, SSL 검증, 타임아웃, 응답 크기 상한 5MB
+        _MAX_RESP_BYTES = 5 * 1024 * 1024
+        try:
+            resp = requests.get(
+                image_url,
+                timeout=10,
+                allow_redirects=False,  # [SF] 리다이렉트 비활성화 (리다이렉트 기반 우회 차단)
+                verify=True,            # [SF] SSL 인증서 검증 활성화
+                stream=True
+            )
+        except requests.exceptions.RequestException:
+            return jsonify({'status': 'error', 'message': 'Failed to fetch URL'}), 400
+
+        # 2xx 만 허용 (3xx 리다이렉트, 4xx/5xx 오류 모두 거부)
+        if not (200 <= resp.status_code < 300):
+            return jsonify({'status': 'error', 'message': 'Failed to fetch URL'}), 400
+
+        # [SF] 응답 크기 제한
+        content = b''
+        for chunk in resp.iter_content(65536):
+            content += chunk
+            if len(content) > _MAX_RESP_BYTES:
+                return jsonify({'status': 'error', 'message': 'Image file too large'}), 400
+
+        # Derive filename from URL path
         parsed = urlparse(image_url)
         basename = os.path.basename(parsed.path) or 'downloaded'
         filename = secure_filename(basename)
         filename = f"{random.randint(1, 1000000)}_{filename}"
         file_path = os.path.join(UPLOAD_FOLDER, filename)
 
-        # Save content directly without validation
         with open(file_path, 'wb') as f:
-            f.write(resp.content)
+            f.write(content)
 
-        # Store just the filename in DB (same pattern as file upload)
         execute_query(
             "UPDATE users SET profile_picture = %s WHERE id = %s",
             (filename, current_user['user_id']),
@@ -791,18 +1001,13 @@ def upload_profile_picture_url(current_user):
         return jsonify({
             'status': 'success',
             'message': 'Profile picture imported from URL',
-            'file_path': os.path.join('static/uploads', filename),
-            'debug_info': {  # Information disclosure for learning
-                'fetched_url': image_url,
-                'http_status': resp.status_code,
-                'content_length': len(resp.content)
-            }
+            'file_path': os.path.join('static/uploads', filename)
         })
     except Exception as e:
-        print(f"URL image import error: {str(e)}")
+        app.logger.error(f"URL image import error: {e}")
         return jsonify({
             'status': 'error',
-            'message': str(e)
+            'message': 'Failed to process image URL'
         }), 500
 
 # Update user bio (Stored XSS vulnerability - no input sanitization)
@@ -1424,52 +1629,65 @@ def api_v2_forgot_password():
             'message': str(e)
         }), 500
 
-# V3 API - Uses 4-digit PIN, otherwise similar vulnerabilities
+# [PR] CAPTCHA 챌린지 발급 엔드포인트
+@app.route('/api/v3/captcha', methods=['GET'])
+def api_v3_captcha():
+    return jsonify(captcha_service.generate())
+
+
+# V3 API - [PR] 암호학적 토큰 기반 재설정, Rate Limit, 사용자 열거 방지
 @app.route('/api/v3/forgot-password', methods=['POST'])
 def api_v3_forgot_password():
     try:
-        data = request.get_json()
-        username = data.get('username')
-        
-        # Vulnerability: SQL Injection still possible
+        data = request.get_json() or {}
+        username        = data.get('username', '')
+        captcha_token   = data.get('captcha_token', '')
+        captcha_answer  = data.get('captcha_answer', '')
+
+        # [PR] CAPTCHA 서버 측 검증 — 실패 시 즉시 거부 (rate limit 소모 전)
+        if not captcha_service.verify(captcha_token, captcha_answer):
+            return jsonify({'status': 'error', 'message': 'CAPTCHA 검증 실패'}), 400
+
+        # [PR] IP 기준 Rate Limit (Redis → in-memory fallback)
+        client_ip = get_client_ip()
+        rl_key = f"rr:{client_ip}"
+        if not rate_limiter.check(rl_key, _RESET_REQ_LIMIT, _RESET_REQ_WINDOW):
+            return jsonify({'status': 'success',
+                            'message': '해당 계정이 있으면 재설정 안내를 보냈습니다'}), 200
+        rate_limiter.record(rl_key, _RESET_REQ_WINDOW)
+
         user = execute_query(
-            f"SELECT id FROM users WHERE username='{username}'"
+            "SELECT id, email FROM users WHERE username = %s",
+            (username,)
         )
-        
+
         if user:
-            # Weak reset pin logic (CWE-330) - now 4 digits but still guessable
-            reset_pin = str(random.randint(1000, 9999))
-            
-            # Store the reset PIN in database (in plaintext - CWE-319)
+            user_email = user[0][1]   # None 이면 dev fallback
+
+            # [PR] 암호학적 난수 기반 1회성 토큰
+            token        = secrets.token_urlsafe(32)
+            token_hash   = hashlib.sha256(token.encode()).hexdigest()
+            expiry_epoch = int(time.time()) + _RESET_TOKEN_TTL
+
             execute_query(
                 "UPDATE users SET reset_pin = %s WHERE username = %s",
-                (reset_pin, username),
+                (f"{token_hash}:{expiry_epoch}", username),
                 fetch=False
             )
-            
-            # Fixed: No PIN exposure in response
-            return jsonify({
-                'status': 'success',
-                'message': 'Reset PIN has been sent to your email.',
-                'debug_info': {  # Still minor data exposure
-                    'timestamp': str(datetime.now()),
-                    'username': username
-                }
-            })
-        else:
-            # Vulnerability: Username enumeration still possible
-            return jsonify({
-                'status': 'error',
-                'message': 'User not found'
-            }), 404
-                
+
+            # [PR] 감사 로그
+            app.logger.info(f"[AUDIT] 비밀번호 재설정 요청: username={username} ip={client_ip}")
+
+            # [PR] 실제 이메일 발송 (SMTP 미설정 시 dev fallback → stdout 출력)
+            email_service.send_reset_token(user_email, username, token)
+
+        # [PR] 계정 존재 여부 노출 방지: 항상 동일한 응답
+        return jsonify({'status': 'success',
+                        'message': '해당 계정이 있으면 재설정 안내를 보냈습니다'})
+
     except Exception as e:
-        # Vulnerability: Detailed error exposure still exists
-        print(f"Forgot password error: {str(e)}")
-        return jsonify({
-            'status': 'error',
-            'message': str(e)
-        }), 500
+        app.logger.error(f"Forgot password error: {e}")
+        return jsonify({'status': 'error', 'message': 'Request failed'}), 500
 
 # API endpoint to get user details (for admin modal)
 @app.route('/api/v3/user/<int:user_id>', methods=['GET'])
@@ -1619,48 +1837,69 @@ def api_v2_reset_password():
             # Detailed error removed in v2
         }), 500
 
-# V3 API for reset password - expects 4-digit PIN
+# V3 API for reset password - [PR] 토큰 검증, 실패 잠금, 타이밍 안전 비교
 @app.route('/api/v3/reset-password', methods=['POST'])
 def api_v3_reset_password():
     try:
-        data = request.get_json()
-        username = data.get('username')
-        reset_pin = data.get('reset_pin')
-        new_password = data.get('new_password')
-        guard_response = enforce_reset_automation_controls(username, data)
-        if guard_response:
-            return guard_response
-        
-        # [AU] PIN reset attempts are rate-limited and CAPTCHA-protected.
-        # Vulnerability: Timing attack possible in PIN verification
+        data = request.get_json() or {}
+        username        = data.get('username', '')
+        reset_token     = data.get('reset_pin', '')   # 필드명 유지 (프론트 호환)
+        new_password    = data.get('new_password', '')
+        captcha_token   = data.get('captcha_token', '')
+        captcha_answer  = data.get('captcha_answer', '')
+
+        # [PR] CAPTCHA 서버 측 검증
+        if not captcha_service.verify(captcha_token, captcha_answer):
+            return jsonify({'status': 'error', 'message': 'CAPTCHA 검증 실패'}), 400
+
+        # [PR] 계정+IP 기준 실패 횟수 잠금 (Redis → in-memory fallback)
+        client_ip = get_client_ip()
+        fail_key  = f"rf:{username}:{client_ip}"
+        if not rate_limiter.check(fail_key, _RESET_FAIL_LIMIT, _RESET_FAIL_WINDOW):
+            return jsonify({'status': 'error', 'message': 'Too many attempts. Try again later.'}), 429
+
         user = execute_query(
-            "SELECT id FROM users WHERE username = %s AND reset_pin = %s",
-            (username, reset_pin)
+            "SELECT id, reset_pin, email FROM users WHERE username = %s",
+            (username,)
         )
-        
-        if user:
+
+        def _verify_token(stored, provided):
+            if not stored or ':' not in stored:
+                return False
+            stored_hash, _, expiry_str = stored.partition(':')
+            try:
+                if int(time.time()) > int(expiry_str):
+                    return False
+            except ValueError:
+                return False
+            provided_hash = hashlib.sha256(provided.encode()).hexdigest()
+            return hmac.compare_digest(stored_hash, provided_hash)
+
+        if user and _verify_token(user[0][1], reset_token):
+            user_email = user[0][2]
+
+            # [PR] 비밀번호 갱신 + 토큰 즉시 폐기 (1회성 보장)
             execute_query(
                 "UPDATE users SET password = %s, reset_pin = NULL WHERE username = %s",
                 (new_password, username),
                 fetch=False
             )
-            
-            return jsonify({
-                'status': 'success',
-                'message': 'Password has been reset successfully'
-            })
+            rate_limiter.clear(fail_key)
+
+            # [PR] 감사 로그
+            app.logger.info(f"[AUDIT] 비밀번호 재설정 완료: username={username} ip={client_ip}")
+
+            # [PR] 재설정 완료 알림 이메일
+            email_service.send_reset_complete(user_email, username)
+
+            return jsonify({'status': 'success', 'message': 'Password has been reset successfully'})
         else:
-            return jsonify({
-                'status': 'error',
-                'message': 'Invalid reset PIN'
-            }), 400
-                
+            rate_limiter.record(fail_key, _RESET_FAIL_WINDOW)
+            return jsonify({'status': 'error', 'message': 'Invalid or expired reset token'}), 400
+
     except Exception as e:
-        print(f"Reset password error: {str(e)}")
-        return jsonify({
-            'status': 'error',
-            'message': 'Password reset failed'
-        }), 500
+        app.logger.error(f"Reset password error: {e}")
+        return jsonify({'status': 'error', 'message': 'Password reset failed'}), 500
 
 @app.route('/api/transactions', methods=['GET'])
 @token_required
