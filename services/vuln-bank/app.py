@@ -44,7 +44,7 @@ load_dotenv()
 
 # Initialize Flask app
 app = Flask(__name__)
-CORS(app)
+CORS(app, origins=[])
 
 # [SN] ALB(프록시) 뒤에서 X-Forwarded-* 헤더 신뢰 (신뢰 홉: 1)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
@@ -90,8 +90,16 @@ def _csrf_protect():
 def set_security_headers(response):
     response.headers.pop('Server', None)
     response.headers['X-Content-Type-Options'] = 'nosniff'
-    # [SN] 보안 응답 헤더 추가
     response.headers['X-Frame-Options'] = 'SAMEORIGIN'
+    response.headers['X-XSS-Protection'] = '1; mode=block'
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "font-src 'self'; "
+        "connect-src 'self'"
+    )
     # [SN] HSTS는 ALB 443 리스너가 활성화된 경우(FORCE_HTTPS=true)에만 전송
     # ALB HTTPS 없이 HSTS를 보내면 HTTP 전용 환경에서 브라우저가 영구 잠길 수 있음
     if FORCE_HTTPS:
@@ -107,8 +115,9 @@ def not_found_error(e):
 def internal_server_error(e):
     return jsonify({'error': 'Internal server error'}), 500
 
-# Initialize database connection pool
+# Initialize database connection pool and tables
 init_connection_pool()
+init_db()
 
 # [PV] 단건 송금 상한: 서버 측 비즈니스 규칙 (클라이언트 입력 무관)
 MAX_TRANSFER_AMOUNT = 10_000_000
