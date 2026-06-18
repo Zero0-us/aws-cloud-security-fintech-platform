@@ -24,6 +24,23 @@ resource "aws_db_parameter_group" "this" {
   }
 }
 
+# [CA-15] RDS CloudWatch 로그 그룹 사전 생성 — KMS 암호화 적용
+resource "aws_cloudwatch_log_group" "rds_postgresql" {
+  name              = "/aws/rds/instance/fin-${var.env_name}-db/postgresql"
+  retention_in_days = 90
+  kms_key_id        = aws_kms_key.rds.arn
+
+  tags = { Name = "fin-${var.env_name}-rds-postgresql-logs" }
+}
+
+resource "aws_cloudwatch_log_group" "rds_upgrade" {
+  name              = "/aws/rds/instance/fin-${var.env_name}-db/upgrade"
+  retention_in_days = 90
+  kms_key_id        = aws_kms_key.rds.arn
+
+  tags = { Name = "fin-${var.env_name}-rds-upgrade-logs" }
+}
+
 resource "aws_db_instance" "this" {
   identifier        = "fin-${var.env_name}-db"
   allocated_storage = 20
@@ -56,4 +73,9 @@ resource "aws_db_instance" "this" {
     Service = "vuln-bank"
     Engine  = "postgresql"
   }
+
+  depends_on = [
+    aws_cloudwatch_log_group.rds_postgresql,
+    aws_cloudwatch_log_group.rds_upgrade,
+  ]
 }

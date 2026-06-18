@@ -1,5 +1,6 @@
 
 data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
 
 # RDS 전용 암호화 키 생성
 resource "aws_kms_key" "rds" {
@@ -7,7 +8,6 @@ resource "aws_kms_key" "rds" {
   deletion_window_in_days = 7
   enable_key_rotation     = true
 
-  # [보안] RDS 서비스가 이 키를 사용하여 데이터를 암호화/복호화할 수 있도록 허용
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -28,6 +28,27 @@ resource "aws_kms_key" "rds" {
           "kms:GenerateDataKey*"
         ]
         Resource = "*"
+      },
+      {
+        Sid    = "Allow CloudWatch Logs to use the key for RDS log encryption"
+        Effect = "Allow"
+        Principal = {
+          Service = "logs.${data.aws_region.current.name}.amazonaws.com"
+        }
+        Action = [
+          "kms:Encrypt",
+          "kms:Decrypt",
+          "kms:ReEncrypt*",
+          "kms:GenerateDataKey*",
+          "kms:DescribeKey",
+          "kms:CreateGrant"
+        ]
+        Resource = "*"
+        Condition = {
+          ArnLike = {
+            "kms:EncryptionContext:aws:logs:arn" = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/aws/rds/instance/fin-${var.env_name}-db/*"
+          }
+        }
       }
     ]
   })

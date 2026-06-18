@@ -7,6 +7,41 @@ resource "aws_db_subnet_group" "this" {
   }
 }
 
+# [보안] SSL 강제 적용 파라미터 그룹
+resource "aws_db_parameter_group" "this" {
+  name        = "fin-${var.env_name}-pg16-ssl"
+  family      = "postgres16"
+  description = "fin-${var.env_name} PostgreSQL 16 — SSL enforced"
+
+  parameter {
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "immediate"
+  }
+
+  tags = {
+    Name = "fin-${var.env_name}-pg16-ssl"
+  }
+}
+
+# [CA-15] RDS CloudWatch 로그 그룹 사전 생성 — KMS 암호화 적용
+# RDS가 자동 생성하면 KMS를 지정할 수 없으므로 Terraform이 먼저 생성
+resource "aws_cloudwatch_log_group" "rds_postgresql" {
+  name              = "/aws/rds/instance/fin-${var.env_name}-db/postgresql"
+  retention_in_days = 90
+  kms_key_id        = aws_kms_key.rds.arn
+
+  tags = { Name = "fin-${var.env_name}-rds-postgresql-logs" }
+}
+
+resource "aws_cloudwatch_log_group" "rds_upgrade" {
+  name              = "/aws/rds/instance/fin-${var.env_name}-db/upgrade"
+  retention_in_days = 90
+  kms_key_id        = aws_kms_key.rds.arn
+
+  tags = { Name = "fin-${var.env_name}-rds-upgrade-logs" }
+}
+
 resource "aws_db_instance" "this" {
   identifier        = "fin-${var.env_name}-db"
   allocated_storage = 20
@@ -39,26 +74,9 @@ resource "aws_db_instance" "this" {
     Service = "vuln-bank"
     Engine  = "postgresql"
   }
-}
 
-resource "aws_db_parameter_group" "this" {
-  name        = "fin-${var.env_name}-pg16"
-  family      = "postgres16"
-  description = "fin-${var.env_name} PostgreSQL 16 parameter group"
-
-  parameter {
-    name         = "rds.force_ssl"
-    value        = "1"
-    apply_method = "immediate"
-  }
-
-  parameter {
-    name         = "password_encryption"
-    value        = "scram-sha-256"
-    apply_method = "pending-reboot"
-  }
-
-  tags = {
-    Name = "fin-${var.env_name}-pg16"
-  }
+  depends_on = [
+    aws_cloudwatch_log_group.rds_postgresql,
+    aws_cloudwatch_log_group.rds_upgrade,
+  ]
 }
