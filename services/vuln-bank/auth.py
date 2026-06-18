@@ -1,9 +1,13 @@
-from flask import jsonify, request
-import jwt
+from collections import defaultdict
 import datetime
 import os
-import sqlite3
+import time
 from functools import wraps
+
+from flask import jsonify, request
+import jwt
+
+from database import execute_query
 
 
 JWT_SECRET = os.getenv("JWT_SECRET", "dev-only-change-me-please-use-32-byte-secret")
@@ -11,6 +15,35 @@ JWT_ALGORITHM = "HS256"
 JWT_TTL_SECONDS = int(os.getenv("JWT_TTL_SECONDS", "3600"))
 JWT_ISSUER = os.getenv("JWT_ISSUER", "vuln-bank")
 JWT_AUDIENCE = os.getenv("JWT_AUDIENCE", "vuln-bank-users")
+
+LOGIN_WINDOW_SECONDS = 15 * 60
+MAX_LOGIN_ATTEMPTS = 5
+auth_attempt_storage = defaultdict(list)
+
+
+def _client_ip():
+    return request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip()
+
+
+def _login_key(username):
+    return f"api-login:{_client_ip()}:{str(username or '').lower()}"
+
+
+def _allow_login_attempt(username):
+    key = _login_key(username)
+    now = time.time()
+    auth_attempt_storage[key] = [
+        timestamp for timestamp in auth_attempt_storage[key]
+        if timestamp > now - LOGIN_WINDOW_SECONDS
+    ]
+    if len(auth_attempt_storage[key]) >= MAX_LOGIN_ATTEMPTS:
+        return False
+    auth_attempt_storage[key].append(now)
+    return True
+
+
+def _clear_login_attempts(username):
+    auth_attempt_storage.pop(_login_key(username), None)
 
 
 def generate_token(user_id, username, is_admin=False):
@@ -69,23 +102,26 @@ def token_required(f):
 def init_auth_routes(app):
     @app.route("/api/login", methods=["POST"])
     def api_login():
-        auth = request.get_json()
+        auth = request.get_json() or {}
         suspension_message = "Your account has been suspended, contact support or walk in to any of our branch to resolve the issue"
 
-        if not auth or not auth.get("username") or not auth.get("password"):
+        if not auth.get("username") or not auth.get("password"):
             return jsonify({"error": "Missing credentials"}), 401
 
-        conn = sqlite3.connect("bank.db")
-        c = conn.cursor()
-        c.execute(
-            "SELECT * FROM users WHERE username = ? AND password = ?",
-            (auth.get("username"), auth.get("password")),
+        username = (auth.get("username") or "").strip()
+        password = auth.get("password") or ""
+        if not _allow_login_attempt(username):
+            return jsonify({"error": "Too many login attempts. Please try again later."}), 429
+
+        result = execute_query(
+            "SELECT * FROM users WHERE username = %s AND password = %s",
+            (username, password),
         )
-        user = c.fetchone()
-        conn.close()
+        user = result[0] if result else None
 
         if not user:
             return jsonify({"error": "Invalid credentials"}), 401
+        _clear_login_attempts(username)
 
         if len(user) > 9 and user[9]:
             return jsonify({"error": suspension_message}), 403
@@ -105,11 +141,18 @@ def init_auth_routes(app):
     def api_check_balance(current_user):
         account_number = request.args.get("account_number")
 
-        conn = sqlite3.connect("bank.db")
-        c = conn.cursor()
-        c.execute("SELECT username, balance FROM users WHERE account_number = ?", (account_number,))
-        user = c.fetchone()
-        conn.close()
+        actor = execute_query(
+            "SELECT account_number, is_admin FROM users WHERE id = %s",
+            (current_user["user_id"],),
+        )
+        if not actor or (not actor[0][1] and actor[0][0] != account_number):
+            return jsonify({"error": "Access denied"}), 403
+
+        result = execute_query(
+            "SELECT username, balance FROM users WHERE account_number = %s",
+            (account_number,),
+        )
+        user = result[0] if result else None
 
         if user:
             return jsonify({
@@ -122,36 +165,38 @@ def init_auth_routes(app):
     @app.route("/api/transfer", methods=["POST"])
     @token_required
     def api_transfer(current_user):
-        data = request.get_json()
+        data = request.get_json() or {}
 
-        if not data or not data.get("to_account") or not data.get("amount"):
+        if not data.get("to_account") or not data.get("amount"):
             return jsonify({"error": "Missing transfer details"}), 400
 
         amount = float(data.get("amount"))
         to_account = data.get("to_account")
+        if amount <= 0:
+            return jsonify({"error": "Amount must be greater than zero"}), 400
 
-        conn = sqlite3.connect("bank.db")
-        c = conn.cursor()
-        c.execute("SELECT balance FROM users WHERE id = ?", (current_user["user_id"],))
-        row = c.fetchone()
-        if not row:
-            conn.close()
-            return jsonify({"error": "User not found"}), 404
-        balance = row[0]
+        sender = execute_query(
+            "SELECT balance FROM users WHERE id = %s",
+            (current_user["user_id"],),
+        )
+        if not sender:
+            return jsonify({"error": "Account not found"}), 404
+        balance = sender[0][0]
 
-        if balance >= amount:
-            c.execute("UPDATE users SET balance = balance - ? WHERE id = ?", (amount, current_user["user_id"]))
-            c.execute("UPDATE users SET balance = balance + ? WHERE account_number = ?", (amount, to_account))
-            conn.commit()
-            c.execute("SELECT username, balance FROM users WHERE account_number = ?", (to_account,))
-            recipient = c.fetchone()
-            conn.close()
-            return jsonify({
-                "status": "success",
-                "new_balance": balance - amount,
-                "recipient": recipient[0] if recipient else None,
-                "recipient_new_balance": recipient[1] if recipient else None,
-            })
+        if balance < amount:
+            return jsonify({"error": "Insufficient funds"}), 400
 
-        conn.close()
-        return jsonify({"error": "Insufficient funds"}), 400
+        execute_query(
+            "UPDATE users SET balance = balance - %s WHERE id = %s",
+            (amount, current_user["user_id"]),
+            fetch=False,
+        )
+        execute_query(
+            "UPDATE users SET balance = balance + %s WHERE account_number = %s",
+            (amount, to_account),
+            fetch=False,
+        )
+        return jsonify({
+            "status": "success",
+            "new_balance": balance - amount,
+        })
