@@ -98,7 +98,7 @@ def set_security_headers(response):
         response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
     return response
 
-# [EP] 而ㅼ뒪? ?먮윭 ?몃뱾????湲곕낯 Werkzeug ?먮윭 ?섏씠吏 諛??ㅽ깮 ?몃젅?댁뒪 ?몄텧 諛⑹?
+# [EP] 커스텀 에러 핸들러 — 기본 Werkzeug 에러 페이지 및 스택 트레이스 노출 방지
 @app.errorhandler(404)
 def not_found_error(e):
     return jsonify({'error': 'Not found'}), 404
@@ -683,7 +683,7 @@ def login():
         
     return render_template('login.html')
 
-# [IL] /debug/users ?붾뱶?ъ씤???쒓굅 ???꾩껜 ?ъ슜???뺣낫(鍮꾨?踰덊샇 ?ы븿) ?몄텧 諛⑹?
+# [IL] /debug/users 엔드포인트 제거 — 전체 사용자 정보(비밀번호 포함) 노출 방지
 
 @app.route('/dashboard')
 @token_required
@@ -2704,5 +2704,5 @@ def ai_rate_limit_status():
 
 if __name__ == '__main__':
     init_db()
-    # [EP] debug=False ???ㅽ깮 ?몃젅?댁뒪 諛?Werkzeug ?붾쾭嫄??몄텧 諛⑹?
+    # [EP] debug=False — 스택 트레이스 및 Werkzeug 디버거 노출 방지
     app.run(host='0.0.0.0', port=5000, debug=False)
