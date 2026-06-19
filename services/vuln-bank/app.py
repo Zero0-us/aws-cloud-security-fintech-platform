@@ -5,7 +5,7 @@ import string
 import html
 import os
 from dotenv import load_dotenv
-from auth import generate_token, token_required, verify_token, init_auth_routes
+from auth import generate_token, token_required, admin_required, verify_token, init_auth_routes
 import auth
 from werkzeug.utils import secure_filename 
 from flask_swagger_ui import get_swaggerui_blueprint
@@ -1253,7 +1253,7 @@ def request_loan(current_user):
 
 # Admin endpoint: authenticated admins only; legacy hidden URL removed.
 @app.route('/admin')
-@token_required
+@admin_required
 def admin_panel(current_user):
     if not current_user.get('is_admin'):
         return jsonify({'error': 'Not found'}), 404
@@ -1299,7 +1299,7 @@ def admin_panel(current_user):
     )
 
 @app.route('/admin/approve_loan/<int:loan_id>', methods=['POST'])
-@token_required
+@admin_required
 def approve_loan(current_user, loan_id):
     if not current_user.get('is_admin'):
         return jsonify({'error': 'Access Denied'}), 403
@@ -1348,7 +1348,7 @@ def approve_loan(current_user, loan_id):
 
 # Delete account endpoint
 @app.route('/admin/delete_account/<int:user_id>', methods=['POST'])
-@token_required
+@admin_required
 def delete_account(current_user, user_id):
     if not current_user.get('is_admin'):
         return jsonify({'error': 'Access Denied'}), 403
@@ -1376,7 +1376,7 @@ def delete_account(current_user, user_id):
         }), 500
 
 @app.route('/admin/toggle_suspension/<int:user_id>', methods=['POST'])
-@token_required
+@admin_required
 def toggle_account_suspension(current_user, user_id):
     if not current_user.get('is_admin'):
         return jsonify({'error': 'Access Denied'}), 403
@@ -1428,7 +1428,7 @@ def toggle_account_suspension(current_user, user_id):
 
 # Create admin endpoint
 @app.route('/admin/create_admin', methods=['POST'])
-@token_required
+@admin_required
 def create_admin(current_user):
     if not current_user.get('is_admin'):
         return jsonify({'error': 'Access Denied'}), 403

@@ -1,7 +1,8 @@
-from collections import defaultdict
 import datetime
 import os
+import secrets
 import time
+from collections import defaultdict
 from functools import wraps
 
 from flask import jsonify, request
@@ -10,7 +11,7 @@ import jwt
 from database import execute_query
 
 
-JWT_SECRET = os.getenv("JWT_SECRET", "dev-only-change-me-please-use-32-byte-secret")
+JWT_SECRET = os.getenv("JWT_SECRET") or os.getenv("FLASK_SECRET_KEY") or secrets.token_urlsafe(32)
 JWT_ALGORITHM = "HS256"
 JWT_TTL_SECONDS = int(os.getenv("JWT_TTL_SECONDS", "3600"))
 JWT_ISSUER = os.getenv("JWT_ISSUER", "vuln-bank")
@@ -44,6 +45,26 @@ def _allow_login_attempt(username):
 
 def _clear_login_attempts(username):
     auth_attempt_storage.pop(_login_key(username), None)
+
+
+def _load_current_user(user_id):
+    rows = execute_query(
+        "SELECT id, username, account_number, is_admin, is_suspended FROM users WHERE id = %s",
+        (user_id,),
+    )
+    if not rows:
+        return None
+
+    user = rows[0]
+    if len(user) > 4 and user[4]:
+        return None
+
+    return {
+        "user_id": user[0],
+        "username": user[1],
+        "account_number": user[2],
+        "is_admin": bool(user[3]),
+    }
 
 
 def generate_token(user_id, username, is_admin=False):
@@ -90,10 +111,25 @@ def token_required(f):
         if not token:
             return jsonify({"error": "Token is missing"}), 401
 
-        current_user = verify_token(token)
+        token_payload = verify_token(token)
+        if token_payload is None:
+            return jsonify({"error": "Invalid token"}), 401
+
+        current_user = _load_current_user(token_payload.get("user_id"))
         if current_user is None:
             return jsonify({"error": "Invalid token"}), 401
 
+        return f(current_user, *args, **kwargs)
+
+    return decorated
+
+
+def admin_required(f):
+    @wraps(f)
+    @token_required
+    def decorated(current_user, *args, **kwargs):
+        if not current_user.get("is_admin"):
+            return jsonify({"error": "Not found"}), 404
         return f(current_user, *args, **kwargs)
 
     return decorated
@@ -126,14 +162,18 @@ def init_auth_routes(app):
         if len(user) > 9 and user[9]:
             return jsonify({"error": suspension_message}), 403
 
-        token = generate_token(user[0], user[1], user[5])
+        user_context = _load_current_user(user[0])
+        if user_context is None:
+            return jsonify({"error": suspension_message}), 403
+
+        token = generate_token(user_context["user_id"], user_context["username"], user_context["is_admin"])
 
         return jsonify({
             "token": token,
-            "user_id": user[0],
-            "username": user[1],
-            "account_number": user[3],
-            "is_admin": user[5],
+            "user_id": user_context["user_id"],
+            "username": user_context["username"],
+            "account_number": user_context["account_number"],
+            "is_admin": user_context["is_admin"],
         })
 
     @app.route("/api/check_balance", methods=["GET"])
@@ -141,11 +181,7 @@ def init_auth_routes(app):
     def api_check_balance(current_user):
         account_number = request.args.get("account_number")
 
-        actor = execute_query(
-            "SELECT account_number, is_admin FROM users WHERE id = %s",
-            (current_user["user_id"],),
-        )
-        if not actor or (not actor[0][1] and actor[0][0] != account_number):
+        if not current_user.get("is_admin") and current_user.get("account_number") != account_number:
             return jsonify({"error": "Access denied"}), 403
 
         result = execute_query(
