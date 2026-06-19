@@ -198,6 +198,10 @@ resource "aws_route_table" "siem_private" {
   tags = {
     Name = "fin-soc-siem-private-rt"
   }
+
+  lifecycle {
+    ignore_changes = [route]
+  }
 }
 
 resource "aws_route_table_association" "siem_private" {
@@ -235,6 +239,10 @@ resource "aws_security_group" "splunk_siem" {
   tags = {
     Name = "fin-soc-splunk-siem-sg"
   }
+
+  lifecycle {
+    ignore_changes = [ingress]
+  }
 }
 
 resource "aws_security_group" "splunk_forwarder_lambda" {
@@ -253,6 +261,10 @@ resource "aws_security_group" "splunk_forwarder_lambda" {
 
   tags = {
     Name = "fin-soc-splunk-forwarder-lambda-sg"
+  }
+
+  lifecycle {
+    ignore_changes = [egress]
   }
 }
 
@@ -356,6 +368,15 @@ resource "aws_instance" "splunk_siem" {
     Backup      = "daily"
     SIEMTool    = "Splunk"
     AccessModel = "SSM"
+  }
+
+  lifecycle {
+    ignore_changes = [
+      ami,
+      user_data,
+      root_block_device,
+      metadata_options,
+    ]
   }
 }
 
@@ -706,7 +727,8 @@ resource "aws_guardduty_member" "workload" {
 }
 
 resource "aws_securityhub_account" "soc" {
-  count = var.enable_security_hub ? 1 : 0
+  count                    = var.enable_security_hub ? 1 : 0
+  enable_default_standards = false
 }
 
 resource "aws_securityhub_organization_admin_account" "soc" {

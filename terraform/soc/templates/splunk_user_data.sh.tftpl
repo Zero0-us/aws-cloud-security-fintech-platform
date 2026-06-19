@@ -5,6 +5,27 @@ dnf update -y
 dnf install -y docker
 systemctl enable --now docker
 
+compose_arch="$(uname -m)"
+case "$compose_arch" in
+  x86_64)
+    compose_arch="x86_64"
+    ;;
+  aarch64|arm64)
+    compose_arch="aarch64"
+    ;;
+  *)
+    echo "Unsupported architecture for Docker Compose: $compose_arch" >&2
+    exit 1
+    ;;
+esac
+
+mkdir -p /usr/local/lib/docker/cli-plugins /usr/libexec/docker/cli-plugins
+curl -fsSL --retry 3 "https://github.com/docker/compose/releases/download/v2.27.1/docker-compose-linux-$compose_arch" \
+  -o /usr/local/lib/docker/cli-plugins/docker-compose
+chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+ln -sf /usr/local/lib/docker/cli-plugins/docker-compose /usr/libexec/docker/cli-plugins/docker-compose
+docker compose version
+
 mkdir -p /opt/splunk-siem
 mkdir -p /opt/splunk-siem/pki
 
@@ -33,6 +54,7 @@ services:
       - "8089:8089"
     environment:
       SPLUNK_START_ARGS: "--accept-license"
+      SPLUNK_GENERAL_TERMS: "--accept-sgt-current-at-splunk-com"
       SPLUNK_PASSWORD: "${splunk_password}"
     volumes:
       - splunk-var:/opt/splunk/var
@@ -65,42 +87,125 @@ systemctl daemon-reload
 systemctl enable --now splunk-siem
 
 for i in $(seq 1 90); do
-  if docker exec splunk /opt/splunk/bin/splunk status --accept-license >/tmp/splunk-status.log 2>&1; then
+  if docker exec -u splunk splunk /opt/splunk/bin/splunk status --accept-license >/tmp/splunk-status.log 2>&1; then
     break
   fi
   sleep 10
 done
 
-docker exec splunk /opt/splunk/bin/splunk http-event-collector enable \
-  -uri https://localhost:8089 \
-  -auth "admin:${splunk_password}" || true
+splunk_cli() {
+  docker exec -u splunk splunk /opt/splunk/bin/splunk "$@" -auth "admin:${splunk_password}"
+}
 
-docker exec splunk /opt/splunk/bin/splunk http-event-collector create cloudwatch-logs \
+splunk_cli http-event-collector enable \
+  -uri https://localhost:8089 \
+  || true
+
+splunk_cli http-event-collector create cloudwatch-logs \
   -uri https://localhost:8089 \
   -description "AWS CloudWatch Logs from SOC Terraform" \
   -index main \
   -sourcetype aws:json \
   -token "${splunk_hec_token}" \
-  -auth "admin:${splunk_password}" || true
+  || true
 
-docker exec splunk /opt/splunk/bin/splunk edit licenser-groups "${splunk_license_group}" \
+splunk_cli edit licenser-groups "${splunk_license_group}" \
   -is_active 1 \
-  -auth "admin:${splunk_password}" || true
+  || true
+
+mkdir -p /opt/splunk-siem/fin_soc_alerts/local
+
+cat >/opt/splunk-siem/fin_soc_alerts/local/app.conf <<'APP'
+[install]
+is_configured = 1
+
+[ui]
+is_visible = 0
+label = Fin SOC Alerts
+APP
+
+cat >/opt/splunk-siem/fin_soc_alerts/local/savedsearches.conf <<'SAVEDSEARCHES'
+[SOC - Root Account Used]
+disabled = 0
+enableSched = 1
+cron_schedule = */5 * * * *
+dispatch.earliest_time = -10m
+dispatch.latest_time = now
+search = index=main ("\"type\":\"Root\"" OR "userIdentity.type=Root" OR "Root") | table _time host source sourcetype _raw
+alert_type = number of events
+alert_comparator = greater than
+alert_threshold = 0
+alert.track = 1
+
+[SOC - Console Login Failures]
+disabled = 0
+enableSched = 1
+cron_schedule = */5 * * * *
+dispatch.earliest_time = -10m
+dispatch.latest_time = now
+search = index=main "ConsoleLogin" "Failure" | stats count by host source sourceIPAddress userIdentity.arn | where count >= 5
+alert_type = number of events
+alert_comparator = greater than
+alert_threshold = 0
+alert.track = 1
+
+[SOC - IAM Privilege Change]
+disabled = 0
+enableSched = 1
+cron_schedule = */5 * * * *
+dispatch.earliest_time = -10m
+dispatch.latest_time = now
+search = index=main ("AttachUserPolicy" OR "AttachRolePolicy" OR "PutUserPolicy" OR "PutRolePolicy" OR "CreateAccessKey" OR "UpdateAssumeRolePolicy") | table _time host source sourcetype _raw
+alert_type = number of events
+alert_comparator = greater than
+alert_threshold = 0
+alert.track = 1
+
+[SOC - Security Group Open To Internet]
+disabled = 0
+enableSched = 1
+cron_schedule = */5 * * * *
+dispatch.earliest_time = -10m
+dispatch.latest_time = now
+search = index=main "AuthorizeSecurityGroupIngress" "0.0.0.0/0" | table _time host source sourcetype _raw
+alert_type = number of events
+alert_comparator = greater than
+alert_threshold = 0
+alert.track = 1
+
+[SOC - High Severity Security Finding]
+disabled = 0
+enableSched = 1
+cron_schedule = */5 * * * *
+dispatch.earliest_time = -10m
+dispatch.latest_time = now
+search = index=main ("aws.guardduty" OR "aws.securityhub" OR "Security Hub Findings" OR "GuardDuty Finding") ("HIGH" OR "CRITICAL" OR "\"severity\":7" OR "\"severity\":8" OR "\"severity\":9" OR "\"severity\":10") | table _time host source sourcetype _raw
+alert_type = number of events
+alert_comparator = greater than
+alert_threshold = 0
+alert.track = 1
+SAVEDSEARCHES
+
+docker exec -u 0 splunk mkdir -p /opt/splunk/etc/apps/fin_soc_alerts
+docker cp /opt/splunk-siem/fin_soc_alerts/. splunk:/opt/splunk/etc/apps/fin_soc_alerts/
+docker exec -u 0 splunk chown -R splunk:splunk /opt/splunk/etc/apps/fin_soc_alerts
 
 if [ -s /opt/splunk-siem/pki/server.pem ] && [ -s /opt/splunk-siem/pki/server.key ]; then
-  docker exec splunk mkdir -p /opt/splunk/etc/auth/pki
-  docker exec splunk cp /opt/splunk-pki/server.pem /opt/splunk/etc/auth/pki/server.pem
-  docker exec splunk cp /opt/splunk-pki/server.key /opt/splunk/etc/auth/pki/server.key
+  docker exec -u 0 splunk mkdir -p /opt/splunk/etc/auth/pki
+  docker exec -u 0 splunk cp /opt/splunk-pki/server.pem /opt/splunk/etc/auth/pki/server.pem
+  docker exec -u 0 splunk cp /opt/splunk-pki/server.key /opt/splunk/etc/auth/pki/server.key
 
   if [ -s /opt/splunk-siem/pki/ca.pem ]; then
-    docker exec splunk cp /opt/splunk-pki/ca.pem /opt/splunk/etc/auth/pki/ca.pem
+    docker exec -u 0 splunk cp /opt/splunk-pki/ca.pem /opt/splunk/etc/auth/pki/ca.pem
   fi
 
-  docker exec splunk /opt/splunk/bin/splunk set web-ssl \
+  docker exec -u 0 splunk chown -R splunk:splunk /opt/splunk/etc/auth/pki
+
+  splunk_cli set web-ssl \
     -enable 1 \
     -privKeyPath /opt/splunk/etc/auth/pki/server.key \
     -serverCert /opt/splunk/etc/auth/pki/server.pem \
-    -auth "admin:${splunk_password}" || true
+    || true
 fi
 
 docker restart splunk
