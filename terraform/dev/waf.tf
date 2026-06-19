@@ -14,6 +14,73 @@ resource "aws_wafv2_web_acl" "dev" {
   }
 
   rule {
+    name     = "block-graphql-introspection"
+    priority = 0
+
+    action {
+      block {}
+    }
+
+    statement {
+      and_statement {
+        statement {
+          byte_match_statement {
+            field_to_match {
+              uri_path {}
+            }
+            positional_constraint = "ENDS_WITH"
+            search_string         = "/graphql"
+            text_transformation {
+              priority = 0
+              type     = "LOWERCASE"
+            }
+          }
+        }
+        statement {
+          or_statement {
+            statement {
+              byte_match_statement {
+                field_to_match {
+                  body {
+                    oversize_handling = "MATCH"
+                  }
+                }
+                positional_constraint = "CONTAINS"
+                search_string         = "__schema"
+                text_transformation {
+                  priority = 0
+                  type     = "NONE"
+                }
+              }
+            }
+            statement {
+              byte_match_statement {
+                field_to_match {
+                  body {
+                    oversize_handling = "MATCH"
+                  }
+                }
+                positional_constraint = "CONTAINS"
+                search_string         = "__type"
+                text_transformation {
+                  priority = 0
+                  type     = "NONE"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "fin-dev-waf-block-graphql-introspection"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
     name     = "aws-managed-common-rules"
     priority = 1
 

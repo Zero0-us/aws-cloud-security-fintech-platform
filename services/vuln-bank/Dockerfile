@@ -1,6 +1,7 @@
 FROM python:3.9-slim
 
 ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
 
 # Install PostgreSQL client
 RUN apt-get update && apt-get install -y \
@@ -16,6 +17,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN mkdir -p static/uploads templates
 
 COPY . .
+RUN find /app -name "*.pyc" -delete && find /app -name "__pycache__" -type d -exec rm -rf {} + || true
 
 # Ensure uploads directory exists and has proper permissions
 RUN chmod 777 static/uploads

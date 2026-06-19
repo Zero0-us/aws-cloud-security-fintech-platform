@@ -507,6 +507,12 @@ def graphql_info():
 @app.route('/graphql', methods=['POST'])
 @token_required
 def graphql_endpoint(current_user):
+    raw_body = request.get_data(as_text=True)
+    if '__schema' in raw_body or '__type' in raw_body:
+        return jsonify({
+            'errors': [{'message': 'GraphQL introspection is disabled.'}]
+        }), 400
+
     payload = request.get_json(silent=True) or {}
     query = payload.get('query', '')
     variables = payload.get('variables') or {}
@@ -2311,7 +2317,10 @@ def create_bill_payment(current_user):
         data = request.get_json() or {}
         
         # Get required fields
-        biller_id = data.get('biller_id')
+        try:
+            biller_id = int(data.get('biller_id'))
+        except (TypeError, ValueError):
+            return jsonify({'status': 'error', 'message': 'Invalid biller_id'}), 400
         amount = float(data.get('amount'))
         payment_method = data.get('payment_method')
         card_id = data.get('card_id') if payment_method == 'virtual_card' else None
