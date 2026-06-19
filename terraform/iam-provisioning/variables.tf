@@ -9,6 +9,12 @@ variable "aws_region" {
   default     = "ap-northeast-2"
 }
 
+variable "aws_profile" {
+  description = "AWS CLI profile for Terraform AWS provider"
+  type        = string
+  default     = "fintech-soc"
+}
+
 variable "environment" {
   description = "Environment name"
   type        = string
