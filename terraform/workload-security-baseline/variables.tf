@@ -113,3 +113,88 @@ variable "config_delivery_frequency" {
   type        = string
   default     = "TwentyFour_Hours"
 }
+
+variable "enable_prod_waf_splunk_forwarder" {
+  description = "Create the production WAF CloudWatch Logs to SOC Splunk HEC forwarder Lambda."
+  type        = bool
+  default     = false
+}
+
+variable "prod_waf_log_group_name" {
+  description = "Existing production AWS WAF CloudWatch Logs log group name."
+  type        = string
+  default     = "aws-waf-logs-fin-prod-waf"
+}
+
+variable "prod_waf_splunk_forwarder_name" {
+  description = "Lambda function name for production WAF to Splunk forwarding."
+  type        = string
+  default     = "fin-prod-waf-splunk-forwarder"
+}
+
+variable "prod_waf_splunk_subscription_filter_name" {
+  description = "CloudWatch Logs subscription filter name for production WAF forwarding."
+  type        = string
+  default     = "fin-prod-waf-to-splunk"
+}
+
+variable "prod_waf_splunk_forwarder_vpc_id" {
+  description = "Production VPC ID where the Lambda ENI is attached. Required when forwarding to a private SOC Splunk endpoint through peering."
+  type        = string
+  default     = ""
+}
+
+variable "prod_waf_splunk_forwarder_subnet_ids" {
+  description = "Private production subnet IDs for the WAF to Splunk forwarder Lambda."
+  type        = list(string)
+  default     = []
+}
+
+variable "prod_waf_splunk_hec_url" {
+  description = "SOC Splunk HEC endpoint that receives production WAF events."
+  type        = string
+  default     = "https://10.10.11.165:8088/services/collector/event"
+}
+
+variable "prod_waf_splunk_hec_token" {
+  description = "Splunk HEC token used by the production WAF forwarder."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "prod_waf_splunk_hec_cidr_blocks" {
+  description = "Destination CIDR blocks allowed from the forwarder Lambda security group to Splunk HEC."
+  type        = list(string)
+  default     = ["10.10.11.165/32"]
+}
+
+variable "prod_waf_splunk_hec_port" {
+  description = "Splunk HEC TCP port."
+  type        = number
+  default     = 8088
+}
+
+variable "prod_waf_splunk_index" {
+  description = "Splunk index for production WAF events."
+  type        = string
+  default     = "main"
+}
+
+variable "prod_waf_splunk_verify_ssl" {
+  description = "Whether the forwarder verifies Splunk HEC TLS certificates."
+  type        = bool
+  default     = false
+}
+
+variable "prod_waf_splunk_lambda_timeout" {
+  description = "Timeout seconds for the production WAF forwarder Lambda."
+  type        = number
+  default     = 60
+}
+
+variable "prod_waf_splunk_lambda_memory_size" {
+  description = "Memory size for the production WAF forwarder Lambda."
+  type        = number
+  default     = 256
+}
