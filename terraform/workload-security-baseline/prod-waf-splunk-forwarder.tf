@@ -1,11 +1,3 @@
-locals {
-  prod_waf_splunk_forwarder_vpc_enabled = (
-    var.enable_prod_waf_splunk_forwarder &&
-    var.prod_waf_splunk_forwarder_vpc_id != "" &&
-    length(var.prod_waf_splunk_forwarder_subnet_ids) > 0
-  )
-}
-
 data "aws_cloudwatch_log_group" "prod_waf" {
   count = var.enable_prod_waf_splunk_forwarder ? 1 : 0
   name  = var.prod_waf_log_group_name
@@ -29,7 +21,7 @@ resource "aws_cloudwatch_log_group" "prod_waf_splunk_forwarder" {
 }
 
 resource "aws_security_group" "prod_waf_splunk_forwarder" {
-  count       = local.prod_waf_splunk_forwarder_vpc_enabled ? 1 : 0
+  count       = var.enable_prod_waf_splunk_forwarder ? 1 : 0
   name        = "${var.prod_waf_splunk_forwarder_name}-sg"
   description = "Prod WAF forwarder egress to SOC Splunk HEC"
   vpc_id      = var.prod_waf_splunk_forwarder_vpc_id
@@ -76,7 +68,7 @@ resource "aws_iam_role_policy_attachment" "prod_waf_splunk_forwarder_basic" {
 }
 
 resource "aws_iam_role_policy_attachment" "prod_waf_splunk_forwarder_vpc" {
-  count      = local.prod_waf_splunk_forwarder_vpc_enabled ? 1 : 0
+  count      = var.enable_prod_waf_splunk_forwarder ? 1 : 0
   role       = aws_iam_role.prod_waf_splunk_forwarder[0].name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
 }
@@ -92,13 +84,9 @@ resource "aws_lambda_function" "prod_waf_splunk_forwarder" {
   timeout          = var.prod_waf_splunk_lambda_timeout
   memory_size      = var.prod_waf_splunk_lambda_memory_size
 
-  dynamic "vpc_config" {
-    for_each = local.prod_waf_splunk_forwarder_vpc_enabled ? [1] : []
-
-    content {
-      subnet_ids         = var.prod_waf_splunk_forwarder_subnet_ids
-      security_group_ids = [aws_security_group.prod_waf_splunk_forwarder[0].id]
-    }
+  vpc_config {
+    subnet_ids         = var.prod_waf_splunk_forwarder_subnet_ids
+    security_group_ids = [aws_security_group.prod_waf_splunk_forwarder[0].id]
   }
 
   environment {

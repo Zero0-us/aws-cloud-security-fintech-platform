@@ -33,6 +33,20 @@ output "central_log_bucket_name" {
   value       = var.central_log_bucket_name
 }
 
+output "soc_vpc_peering_connection_ids" {
+  description = "VPC peering connection IDs requested from workload VPCs to the SOC VPC."
+  value = {
+    for vpc_id, peering in aws_vpc_peering_connection.soc : vpc_id => peering.id
+  }
+}
+
+output "soc_vpc_peering_connection_statuses" {
+  description = "Current VPC peering connection statuses for workload-to-SOC peering."
+  value = {
+    for vpc_id, peering in aws_vpc_peering_connection.soc : vpc_id => peering.accept_status
+  }
+}
+
 output "prod_waf_splunk_forwarder_function_name" {
   description = "Production WAF to Splunk forwarder Lambda function name."
   value       = var.enable_prod_waf_splunk_forwarder ? aws_lambda_function.prod_waf_splunk_forwarder[0].function_name : null

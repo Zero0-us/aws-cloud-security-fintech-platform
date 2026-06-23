@@ -84,6 +84,36 @@ variable "vpc_ids" {
   default     = []
 }
 
+variable "enable_soc_vpc_peering" {
+  description = "Create VPC peering requests from each workload VPC to the SOC VPC."
+  type        = bool
+  default     = false
+}
+
+variable "soc_vpc_id" {
+  description = "SOC VPC ID to peer with workload VPCs."
+  type        = string
+  default     = ""
+}
+
+variable "soc_vpc_region" {
+  description = "SOC VPC region. Defaults to the workload region."
+  type        = string
+  default     = "ap-northeast-2"
+}
+
+variable "soc_vpc_cidr" {
+  description = "SOC VPC CIDR block routed from workload route tables through VPC peering."
+  type        = string
+  default     = "10.10.0.0/16"
+}
+
+variable "soc_vpc_peering_route_table_map" {
+  description = "Map of workload route table IDs to workload VPC IDs. Each route table receives a route to soc_vpc_cidr through that VPC's peering connection."
+  type        = map(string)
+  default     = {}
+}
+
 variable "cloudwatch_log_retention_days" {
   description = "Retention days for local workload CloudWatch log groups."
   type        = number
@@ -142,12 +172,22 @@ variable "prod_waf_splunk_forwarder_vpc_id" {
   description = "Production VPC ID where the Lambda ENI is attached. Required when forwarding to a private SOC Splunk endpoint through peering."
   type        = string
   default     = ""
+
+  validation {
+    condition     = !var.enable_prod_waf_splunk_forwarder || var.prod_waf_splunk_forwarder_vpc_id != ""
+    error_message = "prod_waf_splunk_forwarder_vpc_id is required when enable_prod_waf_splunk_forwarder is true."
+  }
 }
 
 variable "prod_waf_splunk_forwarder_subnet_ids" {
   description = "Private production subnet IDs for the WAF to Splunk forwarder Lambda."
   type        = list(string)
   default     = []
+
+  validation {
+    condition     = !var.enable_prod_waf_splunk_forwarder || length(var.prod_waf_splunk_forwarder_subnet_ids) > 0
+    error_message = "At least one prod_waf_splunk_forwarder_subnet_ids value is required when enable_prod_waf_splunk_forwarder is true."
+  }
 }
 
 variable "prod_waf_splunk_hec_url" {
@@ -161,6 +201,11 @@ variable "prod_waf_splunk_hec_token" {
   type        = string
   sensitive   = true
   default     = ""
+
+  validation {
+    condition     = !var.enable_prod_waf_splunk_forwarder || var.prod_waf_splunk_hec_token != ""
+    error_message = "prod_waf_splunk_hec_token is required when enable_prod_waf_splunk_forwarder is true."
+  }
 }
 
 variable "prod_waf_splunk_hec_cidr_blocks" {

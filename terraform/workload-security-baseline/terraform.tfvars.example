@@ -20,6 +20,15 @@ vpc_ids = [
   "vpc-xxxxxxxxxxxxxxxxx"
 ]
 
+enable_soc_vpc_peering = true
+soc_vpc_id             = "vpc-xxxxxxxxxxxxxxxxx"
+soc_vpc_region         = "ap-northeast-2"
+soc_vpc_cidr           = "10.10.0.0/16"
+
+soc_vpc_peering_route_table_map = {
+  "rtb-xxxxxxxxxxxxxxxxx" = "vpc-xxxxxxxxxxxxxxxxx"
+}
+
 cloudwatch_log_retention_days = 30
 vpc_flow_logs_traffic_type    = "ALL"
 
