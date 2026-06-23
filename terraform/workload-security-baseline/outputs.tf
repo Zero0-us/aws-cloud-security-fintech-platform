@@ -47,12 +47,12 @@ output "soc_vpc_peering_connection_statuses" {
   }
 }
 
-output "prod_waf_splunk_forwarder_function_name" {
-  description = "Production WAF to Splunk forwarder Lambda function name."
-  value       = var.enable_prod_waf_splunk_forwarder ? aws_lambda_function.prod_waf_splunk_forwarder[0].function_name : null
+output "waf_splunk_forwarder_function_name" {
+  description = "WAF to Splunk forwarder Lambda function name."
+  value       = var.enable_waf_splunk_forwarder ? aws_lambda_function.waf_splunk_forwarder[0].function_name : null
 }
 
-output "prod_waf_splunk_subscription_filter_name" {
-  description = "CloudWatch Logs subscription filter forwarding production WAF events to Splunk."
-  value       = var.enable_prod_waf_splunk_forwarder ? aws_cloudwatch_log_subscription_filter.prod_waf_to_splunk[0].name : null
+output "waf_splunk_subscription_filter_name" {
+  description = "CloudWatch Logs subscription filter forwarding WAF events to Splunk."
+  value       = var.enable_waf_splunk_forwarder ? aws_cloudwatch_log_subscription_filter.waf_to_splunk[0].name : null
 }

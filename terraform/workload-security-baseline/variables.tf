@@ -16,7 +16,7 @@ variable "project_name" {
 }
 
 variable "environment" {
-  description = "Workload environment name, such as prod, stg, or dev."
+  description = "Workload environment name, such as prod or stg."
   type        = string
 }
 
@@ -43,13 +43,13 @@ variable "central_log_bucket_prefix" {
 }
 
 variable "enable_guardduty" {
-  description = "Enable GuardDuty in this workload account. Organization delegated admin may also auto-enable it."
+  description = "Enable GuardDuty in this workload account."
   type        = bool
   default     = true
 }
 
 variable "enable_security_hub" {
-  description = "Enable Security Hub in this workload account. Organization delegated admin may also auto-enable it."
+  description = "Enable Security Hub in this workload account."
   type        = bool
   default     = true
 }
@@ -84,36 +84,6 @@ variable "vpc_ids" {
   default     = []
 }
 
-variable "enable_soc_vpc_peering" {
-  description = "Create VPC peering requests from each workload VPC to the SOC VPC."
-  type        = bool
-  default     = false
-}
-
-variable "soc_vpc_id" {
-  description = "SOC VPC ID to peer with workload VPCs."
-  type        = string
-  default     = ""
-}
-
-variable "soc_vpc_region" {
-  description = "SOC VPC region. Defaults to the workload region."
-  type        = string
-  default     = "ap-northeast-2"
-}
-
-variable "soc_vpc_cidr" {
-  description = "SOC VPC CIDR block routed from workload route tables through VPC peering."
-  type        = string
-  default     = "10.10.0.0/16"
-}
-
-variable "soc_vpc_peering_route_table_map" {
-  description = "Map of workload route table IDs to workload VPC IDs. Each route table receives a route to soc_vpc_cidr through that VPC's peering connection."
-  type        = map(string)
-  default     = {}
-}
-
 variable "cloudwatch_log_retention_days" {
   description = "Retention days for local workload CloudWatch log groups."
   type        = number
@@ -144,102 +114,140 @@ variable "config_delivery_frequency" {
   default     = "TwentyFour_Hours"
 }
 
-variable "enable_prod_waf_splunk_forwarder" {
-  description = "Create the production WAF CloudWatch Logs to SOC Splunk HEC forwarder Lambda."
+# ============================================================
+# VPC Peering — workload → SOC
+# ============================================================
+
+variable "enable_soc_vpc_peering" {
+  description = "Create VPC peering requests from each workload VPC to the SOC VPC."
   type        = bool
   default     = false
 }
 
-variable "prod_waf_log_group_name" {
-  description = "Existing production AWS WAF CloudWatch Logs log group name."
+variable "soc_vpc_id" {
+  description = "SOC VPC ID to peer with workload VPCs."
   type        = string
-  default     = "aws-waf-logs-fin-prod-waf"
+  default     = ""
 }
 
-variable "prod_waf_splunk_forwarder_name" {
-  description = "Lambda function name for production WAF to Splunk forwarding."
+variable "soc_vpc_region" {
+  description = "SOC VPC region."
   type        = string
-  default     = "fin-prod-waf-splunk-forwarder"
+  default     = "ap-northeast-2"
 }
 
-variable "prod_waf_splunk_subscription_filter_name" {
-  description = "CloudWatch Logs subscription filter name for production WAF forwarding."
+variable "soc_vpc_cidr" {
+  description = "SOC VPC CIDR block routed from workload route tables through VPC peering."
   type        = string
-  default     = "fin-prod-waf-to-splunk"
+  default     = "10.10.0.0/16"
 }
 
-variable "prod_waf_splunk_forwarder_vpc_id" {
-  description = "Production VPC ID where the Lambda ENI is attached. Required when forwarding to a private SOC Splunk endpoint through peering."
+variable "soc_vpc_peering_route_table_map" {
+  description = "Map of workload route table IDs to workload VPC IDs. Each route table receives a route to soc_vpc_cidr through that VPC's peering connection."
+  type        = map(string)
+  default     = {}
+}
+
+# ============================================================
+# WAF → SOC Splunk HEC 실시간 포워더
+# ============================================================
+
+variable "enable_waf_splunk_forwarder" {
+  description = "WAF CloudWatch Logs → SOC Splunk HEC 실시간 포워더 Lambda 생성 여부."
+  type        = bool
+  default     = false
+}
+
+variable "waf_log_group_name" {
+  description = "WAF CloudWatch Logs 로그 그룹 이름. 비워두면 aws-waf-logs-fin-{environment}-waf 로 자동 설정."
+  type        = string
+  default     = ""
+}
+
+variable "waf_splunk_forwarder_name" {
+  description = "WAF → Splunk 포워더 Lambda 함수 이름. 비워두면 fin-{environment}-waf-splunk-forwarder 로 자동 설정."
+  type        = string
+  default     = ""
+}
+
+variable "waf_splunk_subscription_filter_name" {
+  description = "WAF 포워더 구독 필터 이름. 비워두면 fin-{environment}-waf-to-splunk 으로 자동 설정."
+  type        = string
+  default     = ""
+}
+
+variable "waf_splunk_forwarder_vpc_id" {
+  description = "Lambda ENI를 붙일 워크로드 VPC ID. VPC Peering으로 SOC Splunk private 엔드포인트에 전송할 때 필요."
   type        = string
   default     = ""
 
   validation {
-    condition     = !var.enable_prod_waf_splunk_forwarder || var.prod_waf_splunk_forwarder_vpc_id != ""
-    error_message = "prod_waf_splunk_forwarder_vpc_id is required when enable_prod_waf_splunk_forwarder is true."
+    condition     = !var.enable_waf_splunk_forwarder || var.waf_splunk_forwarder_vpc_id != ""
+    error_message = "waf_splunk_forwarder_vpc_id is required when enable_waf_splunk_forwarder is true."
   }
 }
 
-variable "prod_waf_splunk_forwarder_subnet_ids" {
-  description = "Private production subnet IDs for the WAF to Splunk forwarder Lambda."
+variable "waf_splunk_forwarder_subnet_ids" {
+  description = "WAF → Splunk 포워더 Lambda의 private 서브넷 ID 목록."
   type        = list(string)
   default     = []
 
   validation {
-    condition     = !var.enable_prod_waf_splunk_forwarder || length(var.prod_waf_splunk_forwarder_subnet_ids) > 0
-    error_message = "At least one prod_waf_splunk_forwarder_subnet_ids value is required when enable_prod_waf_splunk_forwarder is true."
+    condition     = !var.enable_waf_splunk_forwarder || length(var.waf_splunk_forwarder_subnet_ids) > 0
+    error_message = "At least one waf_splunk_forwarder_subnet_ids value is required when enable_waf_splunk_forwarder is true."
   }
 }
 
-variable "prod_waf_splunk_hec_url" {
-  description = "SOC Splunk HEC endpoint that receives production WAF events."
+variable "waf_splunk_hec_url" {
+  description = "WAF 이벤트를 수신하는 SOC Splunk HEC 엔드포인트 URL."
   type        = string
   default     = "https://10.10.11.165:8088/services/collector/event"
 }
 
-variable "prod_waf_splunk_hec_token" {
-  description = "Splunk HEC token used by the production WAF forwarder."
+variable "waf_splunk_hec_token" {
+  description = "WAF 포워더에서 사용하는 Splunk HEC 토큰."
   type        = string
   sensitive   = true
   default     = ""
 
   validation {
-    condition     = !var.enable_prod_waf_splunk_forwarder || var.prod_waf_splunk_hec_token != ""
-    error_message = "prod_waf_splunk_hec_token is required when enable_prod_waf_splunk_forwarder is true."
+    condition     = !var.enable_waf_splunk_forwarder || var.waf_splunk_hec_token != ""
+    error_message = "waf_splunk_hec_token is required when enable_waf_splunk_forwarder is true."
   }
 }
 
-variable "prod_waf_splunk_hec_cidr_blocks" {
-  description = "Destination CIDR blocks allowed from the forwarder Lambda security group to Splunk HEC."
+variable "waf_splunk_hec_cidr_blocks" {
+  description = "포워더 Lambda 보안 그룹에서 Splunk HEC로 허용할 목적지 CIDR 목록."
   type        = list(string)
   default     = ["10.10.11.165/32"]
 }
 
-variable "prod_waf_splunk_hec_port" {
-  description = "Splunk HEC TCP port."
+variable "waf_splunk_hec_port" {
+  description = "Splunk HEC TCP 포트."
   type        = number
   default     = 8088
 }
 
-variable "prod_waf_splunk_index" {
-  description = "Splunk index for production WAF events."
+variable "waf_splunk_index" {
+  description = "WAF 이벤트를 저장할 Splunk 인덱스."
   type        = string
   default     = "main"
 }
 
-variable "prod_waf_splunk_verify_ssl" {
-  description = "Whether the forwarder verifies Splunk HEC TLS certificates."
+variable "waf_splunk_verify_ssl" {
+  description = "포워더가 Splunk HEC TLS 인증서를 검증할지 여부."
   type        = bool
   default     = false
 }
 
-variable "prod_waf_splunk_lambda_timeout" {
-  description = "Timeout seconds for the production WAF forwarder Lambda."
+variable "waf_splunk_lambda_timeout" {
+  description = "WAF 포워더 Lambda 타임아웃(초)."
   type        = number
   default     = 60
 }
 
-variable "prod_waf_splunk_lambda_memory_size" {
-  description = "Memory size for the production WAF forwarder Lambda."
+variable "waf_splunk_lambda_memory_size" {
+  description = "WAF 포워더 Lambda 메모리(MB)."
   type        = number
   default     = 256
 }

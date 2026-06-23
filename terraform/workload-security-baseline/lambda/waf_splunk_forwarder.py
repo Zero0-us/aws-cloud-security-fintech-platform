@@ -72,4 +72,4 @@ def lambda_handler(event, context):
 
         return {"forwarded": forwarded, "logGroup": log_batch.get("logGroup")}
     except urllib.error.URLError as exc:
-        raise RuntimeError(f"failed to send prod WAF event to Splunk HEC: {exc}") from exc
+        raise RuntimeError(f"failed to send WAF event to Splunk HEC: {exc}") from exc

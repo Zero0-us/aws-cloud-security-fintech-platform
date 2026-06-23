@@ -35,16 +35,17 @@ vpc_flow_logs_traffic_type    = "ALL"
 cloudtrail_log_group_name = "/aws/cloudtrail/prod"
 vpc_flow_log_group_name   = "/aws/vpc/flowlogs/prod"
 
-# Optional: real-time prod WAF -> SOC Splunk HEC forwarding.
-enable_prod_waf_splunk_forwarder = true
-prod_waf_log_group_name          = "aws-waf-logs-fin-prod-waf"
+# Optional: real-time WAF -> SOC Splunk HEC forwarding
+# waf_log_group_name, waf_splunk_forwarder_name, waf_splunk_subscription_filter_name 은
+# 비워두면 environment 값 기반으로 자동 설정됨 (fin-prod-waf-splunk-forwarder 등)
+enable_waf_splunk_forwarder = true
 
-prod_waf_splunk_forwarder_vpc_id = "vpc-xxxxxxxxxxxxxxxxx"
-prod_waf_splunk_forwarder_subnet_ids = [
+waf_splunk_forwarder_vpc_id = "vpc-xxxxxxxxxxxxxxxxx"
+waf_splunk_forwarder_subnet_ids = [
   "subnet-xxxxxxxxxxxxxxxxx"
 ]
 
-prod_waf_splunk_hec_url         = "https://10.10.11.165:8088/services/collector/event"
-prod_waf_splunk_hec_token       = "replace-with-splunk-hec-token"
-prod_waf_splunk_hec_cidr_blocks = ["10.10.11.165/32"]
-prod_waf_splunk_verify_ssl      = false
+waf_splunk_hec_url         = "https://10.10.11.165:8088/services/collector/event"
+waf_splunk_hec_token       = "replace-with-splunk-hec-token"
+waf_splunk_hec_cidr_blocks = ["10.10.11.165/32"]
+waf_splunk_verify_ssl      = false
